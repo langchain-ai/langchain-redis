@@ -85,6 +85,10 @@ class RedisConfig(BaseModel):
             Defaults to `'|'`.
         metadata_schema (Optional[List[Dict[str, Any]]]): Schema for metadata fields.
         index_schema (Optional[IndexSchema]): Full index schema definition.
+
+            Also accepted as `schema`. Its index name, key prefix, key separator
+            and storage type replace `index_name`, `key_prefix`,
+            `key_separator` and `storage_type`.
         schema_path (Optional[str]): Path to a YAML file containing the index schema.
         return_keys (bool): Whether to return keys after adding documents.
 
@@ -157,7 +161,7 @@ class RedisConfig(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def check_schema_options(cls, values: Dict) -> Dict:
-        schema = values.get("schema")
+        schema = values.pop("schema", None)
         if schema is None:
             schema = values.get("index_schema")
         options = [
@@ -170,13 +174,13 @@ class RedisConfig(BaseModel):
                 "Only one of 'index_schema', 'schema_path', "
                 "or 'metadata_schema' can be specified."
             )
-        if "schema" in values:
-            schema = values.pop("schema")
+        if schema is not None:
+            # The schema defines the index, whether it's passed as `schema` or
+            # `index_schema`, so its settings win over the matching fields.
+            values["index_schema"] = schema
             values["index_name"] = schema.index.name
             values["key_prefix"] = schema.index.prefix
             values["storage_type"] = schema.index.storage_type.value
-            values["index_schema"] = schema
-        if schema is not None:
             values["key_separator"] = schema.index.key_separator
 
         return values
