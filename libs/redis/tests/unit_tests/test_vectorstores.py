@@ -268,7 +268,7 @@ class TestRedisVectorStore:
         assert record["tag_flag"] == "true"
         assert record["number_flag"] == 0
         assert record["unindexed_bool"] == "true"
-        assert record["tags"] == "1|x|False"
+        assert record["tags"] == "1|x|false"
 
     def test_unindexed_nested_metadata_survives_in_json(
         self, vector_store: RedisVectorStore
