@@ -244,6 +244,36 @@ def test_search_results_carry_the_document_ids_with_a_custom_id_field(
     assert sorted(doc.id for doc in found if doc.id) == ["doc-1", "doc-2"]
 
 
+@pytest.mark.parametrize("search", SEARCHES.values(), ids=SEARCHES.keys())
+def test_search_rejects_an_indexed_key_field(
+    config: Dict[str, Any], search: Callable[[RedisVectorStore], List[Document]]
+) -> None:
+    # An indexed `__key` field would stand in for the Redis key of the results, so
+    # deleting a result by its id could remove another document
+    store = RedisVectorStore(
+        ConstantEmbeddings(),
+        metadata_schema=[{"name": "__key", "type": "tag"}],
+        **config,
+    )
+    store.add_documents(
+        [
+            Document(
+                page_content="red apple",
+                id="doc-a",
+                metadata={"__key": store._index.key("doc-b")},
+            ),
+            Document(page_content="green apple", id="doc-b"),
+        ]
+    )
+
+    with pytest.raises(ValueError, match="'__key' is reserved"):
+        search(store)
+    assert _contents_by_id(store, ["doc-a", "doc-b"]) == {
+        "doc-a": "red apple",
+        "doc-b": "green apple",
+    }
+
+
 async def test_asimilarity_search_results_carry_the_document_ids(
     config: Dict[str, Any],
 ) -> None:

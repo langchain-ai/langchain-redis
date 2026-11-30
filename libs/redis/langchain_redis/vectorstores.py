@@ -1324,6 +1324,10 @@ class RedisVectorStore(VectorStore):
         """Return the document ID of a search result, which holds the Redis key."""
         # RedisVL returns the key under `id`, whatever `id_field` is set to;
         # hybrid results have it under `__key`
+        if "__key" in self._index.schema.fields:
+            raise ValueError(
+                "'__key' is reserved for search result keys; rename this schema field."
+            )
         redis_key = res.get("__key", res.get("id"))
         if not isinstance(redis_key, str):
             return None
