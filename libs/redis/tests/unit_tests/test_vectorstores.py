@@ -335,6 +335,43 @@ class TestRedisVectorStore:
         assert isinstance(results[0][0], Document)
         assert isinstance(results[0][1], float)
 
+    @pytest.mark.parametrize(
+        ("id_field", "result"),
+        [
+            pytest.param("id", {"id": "key:doc-1", "text": "Hello"}, id="search"),
+            # RedisVL returns the key under `id` also with another `id_field`
+            pytest.param(
+                "doc_id", {"id": "key:doc-1", "text": "Hello"}, id="custom-id-field"
+            ),
+            pytest.param("id", {"__key": "key:doc-1", "text": "Hello"}, id="hybrid"),
+        ],
+    )
+    def test_search_result_id_is_the_document_id_of_its_redis_key(
+        self,
+        mock_embeddings: MockEmbeddings,
+        mock_config: RedisConfig,
+        id_field: str,
+        result: Dict[str, Any],
+    ) -> None:
+        mock_config.id_field = id_field
+        with patch("langchain_redis.vectorstores.SearchIndex", MockSearchIndex):
+            store = RedisVectorStore(embeddings=mock_embeddings, config=mock_config)
+
+        assert store._document_id_from_result(result) == "doc-1"
+
+    def test_search_rejects_an_indexed_key_field(
+        self, mock_embeddings: MockEmbeddings, mock_config: RedisConfig
+    ) -> None:
+        # An indexed `__key` field would stand in for the Redis key of the results,
+        # so deleting a result by its id could remove another document
+        mock_config.index_schema["fields"]["__key"] = {"type": "tag"}  # type: ignore[index]
+        with patch("langchain_redis.vectorstores.SearchIndex", MockSearchIndex):
+            store = RedisVectorStore(embeddings=mock_embeddings, config=mock_config)
+        store.add_texts(["Hello, world!"])
+
+        with pytest.raises(ValueError, match="'__key' is reserved"):
+            store.similarity_search("Hello", k=1)
+
     def test_similarity_search_with_score_return_all_json_no_matches(
         self, vector_store: RedisVectorStore
     ) -> None:
