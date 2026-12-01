@@ -51,9 +51,11 @@ def test_schema_alias_with_schema_path_raises() -> None:
     "build",
     [
         lambda schema: RedisConfig(schema=schema),
+        lambda schema: RedisConfig(index_schema=schema),
+        lambda schema: RedisConfig.from_kwargs(schema=schema),
         lambda schema: RedisConfig.from_schema(schema),
     ],
-    ids=["schema_alias", "from_schema"],
+    ids=["schema_alias", "index_schema", "from_kwargs", "from_schema"],
 )
 def test_schema_alone_is_accepted(build: Any) -> None:
     schema = _schema()

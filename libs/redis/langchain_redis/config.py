@@ -171,12 +171,11 @@ class RedisConfig(BaseModel):
                 "or 'metadata_schema' can be specified."
             )
         if "schema" in values:
-            schema = values.pop("schema")
+            values["index_schema"] = values.pop("schema")
+        if schema is not None:
             values["index_name"] = schema.index.name
             values["key_prefix"] = schema.index.prefix
             values["storage_type"] = schema.index.storage_type.value
-            values["index_schema"] = schema
-        if schema is not None:
             values["key_separator"] = schema.index.key_separator
 
         return values
