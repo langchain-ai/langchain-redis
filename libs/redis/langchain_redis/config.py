@@ -389,6 +389,9 @@ class RedisConfig(BaseModel):
                 compatible with RedisVL.
             - The YAML file is loaded by `to_index_schema()` and used as-is to
                 build the index.
+            - The config's `index_name`, `key_prefix` and `storage_type` aren't
+                read from the file. A `RedisVectorStore` built with this config
+                sets them from the index it creates.
             - This method is particularly useful when index structures are defined
                 externally in YAML files.
             - Ensure that the YAML file is correctly formatted and accessible at

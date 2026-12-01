@@ -1,11 +1,14 @@
-"""Unit tests for RedisConfig's one-schema-source rule with the `schema` alias."""
+"""Unit tests for taking index settings from a schema in RedisConfig and the store."""
 
+from pathlib import Path
 from typing import Any, Dict, List
+from unittest.mock import patch
 
 import pytest
+from langchain_core.embeddings import Embeddings
 from redisvl.schema import IndexSchema  # type: ignore[import]
 
-from langchain_redis import RedisConfig
+from langchain_redis import RedisConfig, RedisVectorStore
 
 INDEX_NAME = "schema_options_unit"
 KEY_PREFIX = "schema_options_prefix"
@@ -95,3 +98,51 @@ def test_schema_settings_replace_explicit_fields(schema_arg: str) -> None:
     assert config.key_prefix == KEY_PREFIX
     assert config.key_separator == KEY_SEPARATOR
     assert config.storage_type == "json"
+
+
+class FakeEmbeddings(Embeddings):
+    def embed_documents(self, texts: List[str]) -> List[List[float]]:
+        return [[0.1, 0.2] for _ in texts]
+
+    def embed_query(self, text: str) -> List[float]:
+        return [0.1, 0.2]
+
+
+class FakeSearchIndex:
+    """Keeps created indexes in memory instead of on a Redis server."""
+
+    created: Dict[str, "FakeSearchIndex"] = {}
+
+    def __init__(self, schema: IndexSchema, **kwargs: Any) -> None:
+        self.schema = schema
+        self.name = schema.index.name
+        self.client = object()
+
+    @classmethod
+    def from_yaml(cls, schema_path: str, **kwargs: Any) -> "FakeSearchIndex":
+        return cls(IndexSchema.from_yaml(schema_path))
+
+    @classmethod
+    def from_existing(cls, name: str, **kwargs: Any) -> "FakeSearchIndex":
+        return cls.created[name]
+
+    def create(self, overwrite: bool = False) -> None:
+        self.created[self.name] = self
+
+
+def test_store_from_yaml_reports_the_schema_index_name(tmp_path: Path) -> None:
+    schema_path = tmp_path / "schema.yaml"
+    _schema().to_yaml(str(schema_path))
+
+    with patch("langchain_redis.vectorstores.SearchIndex", FakeSearchIndex):
+        store = RedisVectorStore(
+            FakeEmbeddings(),
+            schema_path=str(schema_path),
+            index_name="other_index",
+            redis_url="redis://localhost",
+        )
+
+    assert store.index.name == INDEX_NAME
+    assert store.config.index_name == INDEX_NAME
+    assert store.config.key_prefix == KEY_PREFIX
+    assert store.config.storage_type == "json"
