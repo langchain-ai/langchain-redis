@@ -9,6 +9,18 @@ import numpy as np
 from langchain_core.embeddings import Embeddings
 from pydantic import SecretStr
 
+CONSTANT_EMBEDDING_DIMS = 4
+
+
+class ConstantEmbeddings(Embeddings):
+    """All texts share one vector; these tests assert sets, not rankings."""
+
+    def embed_documents(self, texts: List[str]) -> List[List[float]]:
+        return [[0.1] * CONSTANT_EMBEDDING_DIMS for _ in texts]
+
+    def embed_query(self, text: str) -> List[float]:
+        return [0.1] * CONSTANT_EMBEDDING_DIMS
+
 
 class FixedEmbeddings(Embeddings):
     """

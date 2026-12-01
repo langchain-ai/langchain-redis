@@ -23,6 +23,8 @@ from langchain_core._api import warn_deprecated
 from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
 from langchain_core.vectorstores import VectorStore
+from redis.client import NEVER_DECODE
+from redis.connection import Encoder
 from redisvl.index import SearchIndex  # type: ignore[import]
 from redisvl.index.index import BulkResult  # type: ignore[import]
 from redisvl.query import (  # type: ignore[import]
@@ -182,6 +184,13 @@ def _merge_locked_filter(
 
     _reject_escapable_filter(caller)
     return locked & caller
+
+
+def _text_or_undecodable_bytes(encoder: Encoder, value: bytes) -> Union[str, bytes]:
+    try:
+        return encoder.decode(value, force=True)
+    except UnicodeDecodeError:
+        return value
 
 
 def cosine_similarity(X: Matrix, Y: Matrix) -> np.ndarray:
@@ -1339,6 +1348,8 @@ class RedisVectorStore(VectorStore):
             return []
 
         redis = self._index.client
+        # NEVER_DECODE is ignored inside MULTI/EXEC, so this pipeline must stay
+        # non-transactional for the HASH read below to return bytes.
         with redis.pipeline(transaction=False) as pipe:
             if self.config.storage_type == StorageType.JSON.value:
                 json_pipe = pipe.json()
@@ -1346,12 +1357,36 @@ class RedisVectorStore(VectorStore):
                     json_pipe.get(key, ".")
             else:
                 for key in keys:
-                    pipe.hgetall(key)
+                    pipe.execute_command("HGETALL", key, **{NEVER_DECODE: True})
             records = pipe.execute()
 
         if self.config.storage_type == StorageType.JSON.value:
             return cast(List[Optional[Dict[str, Any]]], convert_bytes(records))
-        return [convert_bytes(record) if record else None for record in records]
+        encoder = redis.get_encoder()
+        if not encoder.decode_responses:
+            return [convert_bytes(record) if record else None for record in records]
+        return [
+            self._decode_hash_record(record, encoder) if record else None
+            for record in records
+        ]
+
+    def _decode_hash_record(
+        self, record: Dict[bytes, bytes], encoder: Encoder
+    ) -> Dict[str, Any]:
+        vector_fields = {
+            name
+            for name, field in self._index.schema.fields.items()
+            if field.type == FieldTypes.VECTOR
+        }
+        decoded: Dict[Any, Any] = {}
+        for raw_name, raw_value in record.items():
+            name = _text_or_undecodable_bytes(encoder, raw_name)
+            decoded[name] = (
+                raw_value
+                if name in vector_fields
+                else _text_or_undecodable_bytes(encoder, raw_value)
+            )
+        return decoded
 
     def _build_index_name_filter(
         self,
