@@ -359,6 +359,26 @@ class TestRedisVectorStore:
 
         assert store._document_id_from_result(result) == "doc-1"
 
+    @pytest.mark.parametrize("return_all", [False, True])
+    def test_search_result_ids_drop_the_key_prefix(
+        self, vector_store: RedisVectorStore, return_all: bool
+    ) -> None:
+        """A hit's id is its Redis key without the index prefix, also with return_all.
+
+        The other hits of `MockSearchIndex` (`key_0`) carry no prefix, so stripping it
+        would be a no-op there.
+        """
+        index = vector_store._index
+        hit = {"id": index.key("doc-1"), "text": "Hello", "vector_distance": 0.1}
+        record = {"text": "Hello", "embedding": [0.1, 0.2, 0.3]}
+        with (
+            patch.object(index, "query", return_value=[hit]),
+            patch.object(vector_store, "_fetch_records_by_keys", return_value=[record]),
+        ):
+            docs = vector_store.similarity_search("Hello", k=1, return_all=return_all)
+
+        assert [doc.id for doc in docs] == ["doc-1"]
+
     def test_search_rejects_an_indexed_key_field(
         self, mock_embeddings: MockEmbeddings, mock_config: RedisConfig
     ) -> None:
