@@ -83,6 +83,9 @@ class FakeSearchIndex:
         self.captured_query = query
         return list(type(self).rows)
 
+    def key(self, id: str) -> str:
+        return f"{INDEX_NAME}:{id}"
+
 
 @pytest.fixture
 def store() -> RedisVectorStore:
@@ -130,6 +133,23 @@ def test_explicit_method_builds_matching_query(
     """An explicit method= dispatches to the matching redisvl query class."""
     store.hybrid_search(QUERY, method=method)
     assert isinstance(_captured(store), expected_query_class)
+
+
+@pytest.mark.parametrize(
+    "method,query_class",
+    [("ft_hybrid", HybridQuery), ("aggregate", AggregateHybridQuery)],
+)
+def test_hybrid_search_loads_the_key_for_document_ids(
+    store: RedisVectorStore, method: str, query_class: type
+) -> None:
+    """Hybrid rows hold only the loaded fields, so the document id needs `__key`."""
+    FakeSearchIndex.rows = [{**FakeSearchIndex.rows[0], "__key": f"{INDEX_NAME}:doc-1"}]
+    target = f"langchain_redis.vectorstores.{query_class.__name__}"
+    with patch(target, wraps=query_class) as query:
+        [doc] = store.hybrid_search(QUERY, method=method)
+
+    assert "__key" in query.call_args.kwargs["return_fields"]
+    assert doc.id == "doc-1"
 
 
 @pytest.mark.parametrize(
