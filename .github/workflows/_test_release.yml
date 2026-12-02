@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 env:
-  POETRY_VERSION: "2.5.2"
+  UV_VERSION: "0.13.12"
   PYTHON_VERSION: "3.11"
 
 jobs:
@@ -27,13 +27,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Set up Python + Poetry ${{ env.POETRY_VERSION }}
-        uses: "./.github/actions/poetry_setup"
+      - name: Set up Python and uv
+        uses: astral-sh/setup-uv@v10.4.1
         with:
+          version: ${{ env.UV_VERSION }}
           python-version: ${{ env.PYTHON_VERSION }}
-          poetry-version: ${{ env.POETRY_VERSION }}
           working-directory: ${{ inputs.working-directory }}
-          cache-key: release
+          enable-cache: "true"
 
       # We want to keep this build stage *separate* from the release stage,
       # so that there's no sharing of permissions between them.
@@ -47,7 +47,7 @@ jobs:
       # > from the publish job.
       # https://github.com/pypa/gh-action-pypi-publish#non-goals
       - name: Build project for distribution
-        run: poetry build
+        run: uv build
         working-directory: ${{ inputs.working-directory }}
 
       - name: Upload build
@@ -61,8 +61,7 @@ jobs:
         shell: bash
         working-directory: ${{ inputs.working-directory }}
         run: |
-          echo pkg-name="$(poetry version | cut -d ' ' -f 1)" >> $GITHUB_OUTPUT
-          echo version="$(poetry version --short)" >> $GITHUB_OUTPUT
+          uv version --output-format json | python3 -c 'import json, sys; metadata = json.load(sys.stdin); print("pkg-name=" + metadata["package_name"]); print("version=" + metadata["version"])' >> "$GITHUB_OUTPUT"
 
   publish:
     needs:

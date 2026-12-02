@@ -1,82 +1,67 @@
-[tool.poetry]
+[project]
 name = "langchain-redis"
 version = "0.3.1"
 description = "An integration package connecting Redis and LangChain for AI working memory"
-authors = ["Brian Sam-Bodden <bsb@redis.com>"]
+requires-python = ">=3.11,<3.16"
 readme = "README.md"
-repository = "https://github.com/langchain-ai/langchain-redis"
 license = "MIT"
+authors = [{name = "Brian Sam-Bodden", email = "bsb@redis.com"}]
+dependencies = [
+    "fsspec>=2026.6.0",
+    "redisvl>=0.27.1",
+    # NumPy 2.5 provides CPython 3.15 wheels and requires Python 3.12+.
+    "numpy>=2.5; python_version >= \"3.15\"",
+    "redis>=7.1",
+    "jsonpath-ng>=1.5.3",
+    "langchain-core>=1.6.4",
+    "jinja2>=3.1.6",
+    "typing-extensions>=4.13.2",
+    "anyio>=4.9.0",
+    "httpcore>=1.0.9",
+    "certifi>=2025.4.26",
+    "urllib3>=2.4.0",
+    "python-ulid>=3.0.0",
+    "hf-xet!=1.2.1",  # 1.2.1 is yanked.
+]
 
-[tool.poetry.urls]
+[project.urls]
+Repository = "https://github.com/langchain-ai/langchain-redis"
 "Source Code" = "https://github.com/langchain-ai/langchain-redis/tree/main/libs/redis"
 
-[tool.poetry.dependencies]
-python = ">=3.11,<3.16"
-fsspec = ">=2026.6.0"
-redisvl = ">=0.27.1"
-# NumPy 2.5 provides CPython 3.15 wheels and requires Python 3.12+.
-numpy = {version = ">=2.5", python = ">=3.15"}
-redis = ">=7.1"
-jsonpath-ng = ">=1.5.3"
-langchain-core = ">=1.6.4"
-jinja2 = ">=3.1.6"
-typing-extensions = ">=4.13.2"
-anyio = ">=4.9.0"
-httpcore = ">=1.0.9"
-certifi = ">=2025.4.26"
-urllib3 = ">=2.4.0"
-python-ulid = ">=3.0.0"
-langcache = {version = ">=0.11.0", optional = true}
-hf-xet = "!=1.2.1"  # 1.2.1 is yanked and generating warnings
+[project.optional-dependencies]
+langcache = ["langcache>=0.11.0"]
 
-[tool.poetry.extras]
-langcache = ["langcache"]
+[dependency-groups]
+test = [
+    "pytest>=9.0.3,<10.0.0",
+    "pytest-asyncio>=0.23.2,<1.6.0",
+    "pytest-socket>=0.7,<0.9",
+    "syrupy>=5.5.3,<8.0.0",
+    "sentence-transformers>=3.0.1,<7.0.0",
+    "scipy>=1.18; python_version >= \"3.15\"",
+    "langchain-core>=1.0,<2",
+    "langchain-openai>=1.0,<2",
+    "openai>=1.68.2",
+    "langcache>=0.11.0",
+    "python-dotenv>=1.0.1,<2",
+]
+codespell = ["codespell>=2.2.6,<3"]
+test-integration = [
+    "langchain-openai>=1.0,<2",
+    "testcontainers>=4.7.1,<5",
+]
+lint = ["ruff>=0.5,<0.18"]
+typing = [
+    "mypy>=1.12,<3.0",
+    "langchain-core>=1.0,<2",
+]
+dev = [
+    "langchain-core>=1.0,<2",
+    "langchain-openai>=1.0,<2",
+]
 
-[tool.poetry.group.test]
-optional = true
-
-[tool.poetry.group.test.dependencies]
-pytest = ">=9.0.3,<10.0.0"
-pytest-asyncio = ">=0.23.2,<1.6.0"
-pytest-socket = ">=0.7,<0.9"
-syrupy = ">=5.5.3,<8.0.0"
-sentence-transformers = ">=3.0.1,<7.0.0"
-scipy = {version = ">=1.18", python = ">=3.15"}
-langchain-core = "^1.0"
-langchain-openai = "^1.0"
-openai = ">=1.68.2"
-langcache = {version = ">=0.11.0"}
-python-dotenv = "^1.0.1"
-
-[tool.poetry.group.codespell]
-optional = true
-
-[tool.poetry.group.codespell.dependencies]
-codespell = "^2.2.6"
-
-[tool.poetry.group.test_integration]
-optional = true
-
-[tool.poetry.group.test_integration.dependencies]
-langchain-openai = "^1.0"
-testcontainers = "^4.7.1"
-
-[tool.poetry.group.lint]
-optional = true
-
-[tool.poetry.group.lint.dependencies]
-ruff = ">=0.5,<0.18"
-
-[tool.poetry.group.typing.dependencies]
-mypy = ">=1.12,<3.0"
-langchain-core = "^1.0"
-
-[tool.poetry.group.dev]
-optional = true
-
-[tool.poetry.group.dev.dependencies]
-langchain-core = "^1.0"
-langchain-openai = "^1.0"
+[tool.uv]
+default-groups = ["typing"]
 
 [tool.ruff.lint]
 select = [
@@ -94,7 +79,7 @@ exclude = '(^env/|^\.venv/|^venv/)'
 omit = ["tests/*"]
 
 [build-system]
-requires = ["poetry-core>=1.0.0"]
+requires = ["poetry-core>=2.0.0"]
 build-backend = "poetry.core.masonry.api"
 
 [tool.pytest.ini_options]

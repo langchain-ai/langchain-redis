@@ -12,45 +12,18 @@ cd libs/redis
 
 ## Virtual Environments
 
-Poetry manages dependencies; some users also use it to automatically manage Python virtual environments.
+uv manages dependencies and the project environment at `libs/redis/.venv`.
 
-In this repository you may encounter a project virtual environment already created locally. Common locations:
-- The repository root
-- `libs/redis/env/`
+From `libs/redis/`, install the dependencies for the task before running Make targets:
 
-Common directory names:
-- `.venv`
-- `env`
-- `venv`
-
-Recommended workflow:
-1) If a virtual environment exists in the repo, activate it first, then run Python or `make` commands:
 ```bash
-source .venv/bin/activate  # or: source libs/redis/env/bin/activate
-make test                  # or any other Make target
-```
-
-2) If `poetry` is available on your PATH without activating a venv, you can try to use it directly:
-```bash
-# From libs/redis/
+uv sync --locked --group test
 make test
-# or explicitly
-poetry run pytest tests/unit_tests/test_specific.py
+uv run --no-sync pytest tests/unit_tests/test_specific.py
 ```
 
-3) If you run `poetry` or `make` and see `poetry: command not found`, Poetry is
-not on your PATH. Try to activate the project's virtual environment to see if it
-already contains Poetry (e.g., `source libs/redis/env/bin/activate`). If it
-doesn't, ask the user if you should install it.
-
-Notes:
-- Makefile targets call `poetry run ...`. When a venv is activated and contains
-  Poetry, `make` will use that Poetry and run inside that venv. When Poetry is
-  on PATH globally, it will use its managed venv and you do not need to activate
-  one manually.
-- Quick checks:
-  - `which poetry`
-  - `TEST_FILE=tests/unit_tests/test_specific.py make test`
+Make targets use `uv run --no-sync` to preserve the selected dependency groups,
+minimum-version pins, and installed distribution under test.
 
 ### Testing
 - `make test` - Run unit tests
@@ -64,9 +37,9 @@ Notes:
 - `make spell_check` - Check spelling with codespell
 
 ### Dependencies
-- `poetry install --with test` - Install unit test dependencies
-- `poetry install --with test,test_integration` - Install all test dependencies
-- `poetry install --with lint,typing,codespell,test,test_integration` - Install all development dependencies
+- `uv sync --locked --group test` - Install unit test dependencies
+- `uv sync --locked --group test --group test-integration` - Install all test dependencies
+- `uv sync --locked --all-groups` - Install all development dependencies
 
 ## Architecture
 
