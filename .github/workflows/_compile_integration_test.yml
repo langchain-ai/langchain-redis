@@ -28,7 +28,7 @@ jobs:
           - "3.13"
           - "3.14"
           - "3.15"
-    name: "uv run --no-sync pytest -m compile tests/integration_tests #${{ matrix.python-version }}"
+    name: "Integration test compilation (Python ${{ matrix.python-version }})"
     steps:
       - uses: actions/checkout@v7
 
