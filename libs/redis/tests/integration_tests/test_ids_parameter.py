@@ -3,10 +3,10 @@
 import os
 
 import pytest
+from langchain_core.embeddings import DeterministicFakeEmbedding
 from redis import Redis
 
 from langchain_redis import RedisVectorStore
-from tests.integration_tests.embed_patch import get_embeddings_for_tests
 
 
 @pytest.fixture
@@ -18,7 +18,7 @@ def redis_url() -> str:
 def test_add_texts_with_ids_in_kwargs(redis_url: str) -> None:
     """Test that ids parameter in kwargs works correctly in add_texts."""
     # Create embeddings for tests
-    embeddings = get_embeddings_for_tests()  # type: ignore
+    embeddings = DeterministicFakeEmbedding(size=1536)
 
     # Create a unique index name for testing
     index_name = f"test_ids_parameter_{os.urandom(4).hex()}"
@@ -58,7 +58,7 @@ def test_add_texts_with_ids_in_kwargs(redis_url: str) -> None:
 def test_add_texts_with_both_keys_and_ids(redis_url: str) -> None:
     """Test that keys parameter takes precedence over ids in kwargs."""
     # Create embeddings for tests
-    embeddings = get_embeddings_for_tests()  # type: ignore
+    embeddings = DeterministicFakeEmbedding(size=1536)
 
     # Create a unique index name for testing
     index_name = f"test_ids_parameter_{os.urandom(4).hex()}"
@@ -112,7 +112,7 @@ def test_add_texts_with_both_keys_and_ids(redis_url: str) -> None:
 def test_upsert_with_ids(redis_url: str) -> None:
     """Test updating existing documents with the same ids."""
     # Create embeddings for tests
-    embeddings = get_embeddings_for_tests()  # type: ignore
+    embeddings = DeterministicFakeEmbedding(size=1536)
 
     # Create a unique index name for testing
     index_name = f"test_ids_parameter_{os.urandom(4).hex()}"

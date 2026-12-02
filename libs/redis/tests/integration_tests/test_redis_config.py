@@ -3,19 +3,18 @@ from typing import Any, List
 
 import pytest
 from langchain_core.documents import Document
-from langchain_core.embeddings import Embeddings
+from langchain_core.embeddings import DeterministicFakeEmbedding, Embeddings
 from redis import Redis
 from redisvl.query import CountQuery  # type: ignore
 from redisvl.query.filter import FilterExpression  # type: ignore
 from redisvl.schema import IndexSchema, StorageType  # type: ignore
 
 from langchain_redis import RedisConfig, RedisVectorStore
-from tests.integration_tests.embed_patch import get_embeddings_for_tests
 
 
 @pytest.fixture
 def embeddings() -> Embeddings:
-    return get_embeddings_for_tests()
+    return DeterministicFakeEmbedding(size=1536)
 
 
 @pytest.fixture
@@ -86,11 +85,13 @@ def test_redis_config_to_index_schema(embeddings: Embeddings) -> None:
     assert schema.fields["_index_name"].attrs.case_sensitive is True
 
 
-def test_redis_config_from_existing_index(redis_url: str) -> None:
+def test_redis_config_from_existing_index(
+    redis_url: str, embeddings: Embeddings
+) -> None:
     # First, create an index
     index_name = f"test_index_{uuid.uuid4().hex}"
     vector_store = RedisVectorStore.from_texts(
-        ["test"], get_embeddings_for_tests(), index_name=index_name, redis_url=redis_url
+        ["test"], embeddings, index_name=index_name, redis_url=redis_url
     )
 
     # Now, create a config from the existing index

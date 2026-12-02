@@ -5,22 +5,12 @@ from uuid import uuid4
 
 import pytest
 from langchain_core.documents import Document
-from langchain_core.embeddings import Embeddings
+from langchain_core.embeddings import DeterministicFakeEmbedding
 from redis import Redis
 
 from langchain_redis import RedisVectorStore
 
 DIMS = 4
-
-
-class ConstantEmbeddings(Embeddings):
-    """All texts share one vector; these tests look documents up by id."""
-
-    def embed_documents(self, texts: List[str]) -> List[List[float]]:
-        return [[0.1] * DIMS for _ in texts]
-
-    def embed_query(self, text: str) -> List[float]:
-        return [0.1] * DIMS
 
 
 @pytest.fixture
@@ -76,7 +66,7 @@ def test_from_documents_uses_document_ids(config: Dict[str, Any]) -> None:
     ]
 
     result = RedisVectorStore.from_documents(
-        docs, ConstantEmbeddings(), return_keys=True, **config
+        docs, DeterministicFakeEmbedding(size=DIMS), return_keys=True, **config
     )
     store, keys = cast(Tuple[RedisVectorStore, List[str]], result)
 
@@ -86,7 +76,10 @@ def test_from_documents_uses_document_ids(config: Dict[str, Any]) -> None:
 
 def test_from_texts_uses_ids(config: Dict[str, Any]) -> None:
     store = RedisVectorStore.from_texts(
-        ["foo", "bar"], ConstantEmbeddings(), ids=["doc-1", "doc-2"], **config
+        ["foo", "bar"],
+        DeterministicFakeEmbedding(size=DIMS),
+        ids=["doc-1", "doc-2"],
+        **config,
     )
 
     assert _contents_by_id(store, ["doc-1", "doc-2"]) == {
@@ -97,7 +90,11 @@ def test_from_texts_uses_ids(config: Dict[str, Any]) -> None:
 
 def test_from_texts_prefers_keys_over_ids(config: Dict[str, Any]) -> None:
     store = RedisVectorStore.from_texts(
-        ["foo"], ConstantEmbeddings(), keys=["key-1"], ids=["doc-1"], **config
+        ["foo"],
+        DeterministicFakeEmbedding(size=DIMS),
+        keys=["key-1"],
+        ids=["doc-1"],
+        **config,
     )
 
     assert _contents_by_id(store, ["key-1", "doc-1"]) == {"key-1": "foo"}
@@ -110,7 +107,9 @@ def test_from_documents_prefers_explicit_ids_over_document_ids(
     config[argument] = ["explicit-1"]
 
     store = RedisVectorStore.from_documents(
-        [Document(page_content="foo", id="doc-1")], ConstantEmbeddings(), **config
+        [Document(page_content="foo", id="doc-1")],
+        DeterministicFakeEmbedding(size=DIMS),
+        **config,
     )
 
     assert _contents_by_id(store, ["explicit-1", "doc-1"]) == {"explicit-1": "foo"}
@@ -120,11 +119,15 @@ def test_from_documents_with_same_ids_updates_documents(
     config: Dict[str, Any],
 ) -> None:
     RedisVectorStore.from_documents(
-        [Document(page_content="v1", id="doc-1")], ConstantEmbeddings(), **config
+        [Document(page_content="v1", id="doc-1")],
+        DeterministicFakeEmbedding(size=DIMS),
+        **config,
     )
 
     store = RedisVectorStore.from_documents(
-        [Document(page_content="v2", id="doc-1")], ConstantEmbeddings(), **config
+        [Document(page_content="v2", id="doc-1")],
+        DeterministicFakeEmbedding(size=DIMS),
+        **config,
     )
 
     assert [doc.page_content for doc in store.similarity_search("v2", k=10)] == ["v2"]
@@ -136,7 +139,7 @@ def test_search_ids_round_trip(
     config: Dict[str, Any], return_all: bool, with_scores: bool
 ) -> None:
     """Search IDs can retrieve and delete the same documents, without key prefixes."""
-    store = RedisVectorStore(ConstantEmbeddings(), **config)
+    store = RedisVectorStore(DeterministicFakeEmbedding(size=DIMS), **config)
     ids = store.add_texts(
         ["foo", "bar"],
         ids=["section:one", "section:two"],
@@ -168,7 +171,7 @@ def test_search_ids_round_trip(
 def test_add_documents_generates_ids_for_documents_without_one(
     config: Dict[str, Any],
 ) -> None:
-    store = RedisVectorStore(ConstantEmbeddings(), **config)
+    store = RedisVectorStore(DeterministicFakeEmbedding(size=DIMS), **config)
     first, second = _mixed_batch("doc-1"), _mixed_batch("doc-2")
 
     first_ids = store.add_documents(first)
@@ -185,7 +188,7 @@ def test_from_documents_generates_ids_for_documents_without_one(
     batch = _mixed_batch("doc-1")
 
     result = RedisVectorStore.from_documents(
-        batch, ConstantEmbeddings(), return_keys=True, **config
+        batch, DeterministicFakeEmbedding(size=DIMS), return_keys=True, **config
     )
     store, keys = cast(Tuple[RedisVectorStore, List[str]], result)
 
@@ -194,7 +197,9 @@ def test_from_documents_generates_ids_for_documents_without_one(
 
 async def test_afrom_documents_uses_document_ids(config: Dict[str, Any]) -> None:
     store = await RedisVectorStore.afrom_documents(
-        [Document(page_content="foo", id="doc-1")], ConstantEmbeddings(), **config
+        [Document(page_content="foo", id="doc-1")],
+        DeterministicFakeEmbedding(size=DIMS),
+        **config,
     )
 
     assert _contents_by_id(store, ["doc-1"]) == {"doc-1": "foo"}
@@ -202,7 +207,10 @@ async def test_afrom_documents_uses_document_ids(config: Dict[str, Any]) -> None
 
 async def test_afrom_texts_uses_ids(config: Dict[str, Any]) -> None:
     store = await RedisVectorStore.afrom_texts(
-        ["foo", "bar"], ConstantEmbeddings(), ids=["doc-1", "doc-2"], **config
+        ["foo", "bar"],
+        DeterministicFakeEmbedding(size=DIMS),
+        ids=["doc-1", "doc-2"],
+        **config,
     )
 
     assert _contents_by_id(store, ["doc-1", "doc-2"]) == {
@@ -214,7 +222,7 @@ async def test_afrom_texts_uses_ids(config: Dict[str, Any]) -> None:
 async def test_aadd_documents_generates_ids_for_documents_without_one(
     config: Dict[str, Any],
 ) -> None:
-    store = RedisVectorStore(ConstantEmbeddings(), **config)
+    store = RedisVectorStore(DeterministicFakeEmbedding(size=DIMS), **config)
     batch = _mixed_batch("doc-1")
 
     ids = await store.aadd_documents(batch)
