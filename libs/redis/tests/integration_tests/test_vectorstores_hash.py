@@ -24,8 +24,11 @@ from langchain_redis import RedisConfig, RedisVectorStore
 from tests.integration_tests.embed_patch import get_embeddings_for_tests
 
 TEST_INDEX_NAME = "test"
-TEST_SINGLE_RESULT = [Document(page_content="foo")]
-TEST_RESULT = [Document(page_content="foo"), Document(page_content="foo")]
+TEST_SINGLE_RESULT = [Document(id="foo", page_content="foo")]
+TEST_RESULT = [
+    Document(id="foo", page_content="foo"),
+    Document(id="foo-copy", page_content="foo"),
+]
 
 
 class CustomTestEmbeddings(Embeddings):
@@ -57,6 +60,7 @@ def test_with_redis_url(texts: List[str], redis_url: str) -> None:
     result = RedisVectorStore.from_texts(
         texts,
         get_embeddings_for_tests(),
+        ids=texts,
         index_name=index_name,
         key_prefix="tst1",
         redis_url=redis_url,
@@ -75,6 +79,7 @@ def test_with_existing_redis_client(texts: List[str], redis_url: str) -> None:
     result = RedisVectorStore.from_texts(
         texts,
         get_embeddings_for_tests(),
+        ids=texts,
         index_name=index_name,
         key_prefix="tst1",
         redis_client=Redis.from_url(redis_url),
@@ -93,13 +98,14 @@ def test_redis_new_vector(texts: List[str], redis_url: str) -> None:
     vector_store = RedisVectorStore.from_texts(
         texts,
         get_embeddings_for_tests(),
+        ids=texts,
         index_name=index_name,
         key_prefix="tst2",
         redis_url=redis_url,
     )
-    vector_store.add_texts(["foo"])
+    vector_store.add_texts(["foo"], ids=["foo-copy"])
     output = vector_store.similarity_search("foo", k=2, return_metadata=False)
-    assert output == TEST_RESULT
+    assert sorted(output, key=lambda doc: doc.id or "") == TEST_RESULT
     # Clean up
     vector_store.index.delete(drop=True)
 
@@ -111,6 +117,7 @@ def test_redis_from_existing(texts: List[str], redis_url: str) -> None:
     vector_store = RedisVectorStore.from_texts(
         texts,
         get_embeddings_for_tests(),
+        ids=texts,
         index_name=index_name,
         key_prefix="tst3",
         redis_url=redis_url,
@@ -138,6 +145,7 @@ def test_redis_from_existing_with_class_method(
     vector_store = RedisVectorStore.from_texts(
         texts,
         get_embeddings_for_tests(),
+        ids=texts,
         index_name=index_name,
         key_prefix="tst3",
         redis_url=redis_url,
@@ -163,6 +171,7 @@ def test_redis_add_texts_to_existing(
     vector_store = RedisVectorStore.from_texts(
         texts,
         get_embeddings_for_tests(),
+        ids=texts,
         index_name=index_name,
         redis_url=redis_url,
     )
@@ -175,12 +184,12 @@ def test_redis_add_texts_to_existing(
         redis_url=redis_url,
         schema_path=schema_path,
     )
-    existing.add_texts(["foo"])
+    existing.add_texts(["foo"], ids=["foo-copy"])
 
     count = existing.index.query(CountQuery(FilterExpression("*")))
     assert count == len(texts) + 1
     output = existing.similarity_search("foo", k=2, return_metadata=False)
-    assert output == TEST_RESULT
+    assert sorted(output, key=lambda doc: doc.id or "") == TEST_RESULT
 
     # Clean up
     vector_store.index.delete(drop=True)
@@ -193,6 +202,7 @@ def test_redis_from_texts_return_keys(redis_url: str, texts: List[str]) -> None:
     result = RedisVectorStore.from_texts(
         texts,
         get_embeddings_for_tests(),
+        ids=texts,
         index_name=index_name,
         key_prefix="tst4",
         return_keys=True,
@@ -313,9 +323,9 @@ def test_custom_keys_from_docs(texts: List[str], redis_url: str) -> None:
     vector_store.index.delete(drop=True)
 
 
-def test_similarity_search_returns_keys(redis_url: str) -> None:
+@pytest.mark.parametrize("return_all", [False, True])
+def test_similarity_search_returns_keys(redis_url: str, return_all: bool) -> None:
     ids = ["test_key_1", "test_key_2", "test_key_3"]
-    keys = ["wids:test_key_1", "wids:test_key_2", "wids:test_key_3"]
     texts = [
         "The quick brown fox jumps over the lazy dog",
         "The lazy dog is jumped over by the quick brown fox",
@@ -339,16 +349,16 @@ def test_similarity_search_returns_keys(redis_url: str) -> None:
     # Create embeddings
     embeddings = get_embeddings_for_tests()
 
-    # Perform similarity search without return_all
+    # Both search paths return the document IDs passed at insertion.
     query_embedding = embeddings.embed_query("quick fox")
-    results_without_return_all = vector_store.similarity_search_by_vector(
-        query_embedding, k=2, return_all=True
+    results = vector_store.similarity_search_by_vector(
+        query_embedding, k=2, return_all=return_all
     )
 
-    assert len(results_without_return_all) == 2
-    for doc in results_without_return_all:
+    assert len(results) == 2
+    for doc in results:
         assert doc.page_content in texts
-        assert doc.id in keys
+        assert doc.id in ids
 
     # Clean up
     vector_store.index.delete(drop=True)
@@ -517,6 +527,7 @@ def test_similarity_search(redis_url: str) -> None:
     vector_store = RedisVectorStore.from_texts(
         texts,
         embeddings,
+        ids=texts,
         index_name=index_name,
         key_prefix="tst11",
         redis_url=redis_url,
@@ -526,6 +537,7 @@ def test_similarity_search(redis_url: str) -> None:
     output = vector_store.similarity_search("foo", k=1)
     assert output == [
         Document(
+            id="foo",
             page_content="foo",
             metadata={},
         )
@@ -549,6 +561,7 @@ def test_similarity_search_with_scores(redis_url: str) -> None:
     vector_store = RedisVectorStore.from_texts(
         texts,
         embeddings,
+        ids=texts,
         index_name=index_name,
         key_prefix="tst12",
         redis_url=redis_url,
@@ -560,9 +573,9 @@ def test_similarity_search_with_scores(redis_url: str) -> None:
     scores = [o[1] for o in output]
 
     assert docs == [
-        Document(page_content="apple"),
-        Document(page_content="orange"),
-        Document(page_content="hammer"),
+        Document(id="apple", page_content="apple"),
+        Document(id="orange", page_content="orange"),
+        Document(id="hammer", page_content="hammer"),
     ]
 
     # Check that "apple" has the highest similarity score

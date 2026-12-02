@@ -150,6 +150,14 @@ def test_custom_key_separator_round_trip(redis_url: str, storage_type: str) -> N
             for document in reopened.get_by_ids(ids)
         ] == [(document_id, "document")]
 
+        for return_all in (False, True):
+            assert [
+                (document.id, document.page_content)
+                for document in reopened.similarity_search(
+                    "document", return_all=return_all
+                )
+            ] == [(document_id, "document")]
+
         assert reopened.config.key_separator == CUSTOM_KEY_SEPARATOR
         assert reopened.delete(ids=ids) is True
         assert not store.config.redis().exists(redis_key)

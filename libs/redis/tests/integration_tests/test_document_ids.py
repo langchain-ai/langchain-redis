@@ -130,6 +130,41 @@ def test_from_documents_with_same_ids_updates_documents(
     assert [doc.page_content for doc in store.similarity_search("v2", k=10)] == ["v2"]
 
 
+@pytest.mark.parametrize("return_all", [False, True])
+@pytest.mark.parametrize("with_scores", [False, True])
+def test_search_ids_round_trip(
+    config: Dict[str, Any], return_all: bool, with_scores: bool
+) -> None:
+    """Search IDs can retrieve and delete the same documents, without key prefixes."""
+    store = RedisVectorStore(ConstantEmbeddings(), **config)
+    ids = store.add_texts(
+        ["foo", "bar"],
+        ids=["section:one", "section:two"],
+        metadatas=[{"source": "first"}, {"source": "second"}],
+    )
+
+    if with_scores:
+        documents = [
+            doc
+            for doc, _ in store.similarity_search_with_score(
+                "query", k=2, return_all=return_all
+            )
+        ]
+    else:
+        documents = store.similarity_search("query", k=2, return_all=return_all)
+
+    assert {
+        doc.id: (doc.page_content, doc.metadata["source"]) for doc in documents
+    } == {
+        "section:one": ("foo", "first"),
+        "section:two": ("bar", "second"),
+    }
+    search_ids = [doc.id for doc in documents if doc.id is not None]
+    assert _contents_by_id(store, search_ids) == dict(zip(ids, ["foo", "bar"]))
+    assert store.delete(search_ids) is True
+    assert store.get_by_ids(ids) == []
+
+
 def test_add_documents_generates_ids_for_documents_without_one(
     config: Dict[str, Any],
 ) -> None:
