@@ -1,6 +1,7 @@
 import math
 from pathlib import Path
-from typing import List, Optional, Tuple, Union, cast
+from typing import Callable, List, Optional, Tuple, Union, cast
+from unittest.mock import patch
 
 import pytest
 from langchain_core.documents import Document
@@ -1547,3 +1548,201 @@ def test_redis_from_documents_with_preconfigured_redis_client(
     assert "b" in output[0].metadata.values()
     # Clean up
     vector_store.index.delete(drop=True)
+
+
+@pytest.mark.parametrize("flag", [True, False])
+@pytest.mark.parametrize("with_metadata_json", [True, False])
+def test_metadata_preflight_json_native_boolean(
+    metadata_store_factory: Callable[..., RedisVectorStore],
+    flag: bool,
+    with_metadata_json: bool,
+) -> None:
+    store = metadata_store_factory(
+        [{"name": "flag", "type": "tag"}],
+        with_metadata_json=with_metadata_json,
+    )
+    ids = store.add_texts(["example"], metadatas=[{"flag": flag}])
+    record = store.index.client.json().get(store._redis_keys(ids)[0], ".")
+    assert record["flag"] is flag
+    docs = store.get_by_ids(ids)
+    assert len(docs) == 1
+    assert docs[0].metadata["flag"] is flag
+
+
+@pytest.mark.parametrize("scores", [(1, 2), (1, None, 2), (True, None, 2)])
+def test_metadata_preflight_json_numeric_tuple(
+    metadata_store_factory: Callable[..., RedisVectorStore],
+    scores: tuple,
+) -> None:
+    store = metadata_store_factory([{"name": "scores", "type": "numeric"}])
+    ids = store.add_texts(["example"], metadatas=[{"scores": scores}])
+    record = store.index.client.json().get(store._redis_keys(ids)[0], ".")
+    expected = [int(item) if isinstance(item, bool) else item for item in scores]
+    assert record["scores"] == expected
+    assert type(record["scores"][0]) is int
+    docs = store.similarity_search("example", k=1, filter=Num("scores") == 2)
+    assert [doc.page_content for doc in docs] == ["example"]
+
+
+def test_metadata_preflight_json_nested_tag_path(
+    metadata_store_factory: Callable[..., RedisVectorStore],
+) -> None:
+    store = metadata_store_factory(
+        [{"name": "author", "type": "tag", "path": "$.nested.author"}]
+    )
+    metadata = {"nested": {"author": "alice"}}
+    ids = store.add_texts(["example"], metadatas=[metadata])
+    record = store.index.client.json().get(store._redis_keys(ids)[0], ".")
+    assert record["nested"] == metadata["nested"]
+    docs = store.similarity_search("example", k=1, filter=Tag("author") == "alice")
+    assert [doc.page_content for doc in docs] == ["example"]
+
+
+@pytest.mark.parametrize("case_sensitive", [True, False])
+@pytest.mark.parametrize("flag", [True, False])
+def test_metadata_preflight_boolean_tag_scalar_and_list(
+    metadata_store_factory: Callable[..., RedisVectorStore],
+    case_sensitive: bool,
+    flag: bool,
+) -> None:
+    store = metadata_store_factory(
+        [
+            {
+                "name": "flag",
+                "type": "tag",
+                "attrs": {"case_sensitive": case_sensitive, "separator": "|"},
+            }
+        ],
+        storage_type="json",
+    )
+    store.add_texts(
+        ["scalar", "list"],
+        metadatas=[{"flag": flag}, {"flag": [flag, "MixedCase"]}],
+    )
+    docs = store.similarity_search(
+        "scalar", k=2, filter=Tag("flag") == str(flag).lower()
+    )
+    assert {doc.page_content for doc in docs} == {"scalar", "list"}
+    docs = store.similarity_search("list", k=2, filter=Tag("flag") == "MixedCase")
+    assert [doc.page_content for doc in docs] == ["list"]
+    docs = store.similarity_search("list", k=2, filter=Tag("flag") == "mixedcase")
+    assert len(docs) == (0 if case_sensitive else 1)
+
+
+def test_metadata_preflight_json_nested_numeric_boolean(
+    metadata_store_factory: Callable[..., RedisVectorStore],
+) -> None:
+    store = metadata_store_factory(
+        [{"name": "score", "type": "numeric", "path": "$.nested.score"}]
+    )
+    metadata = {"nested": {"score": False}}
+    ids = store.add_texts(["example"], metadatas=[metadata])
+    record = store.index.client.json().get(store._redis_keys(ids)[0], ".")
+    assert type(record["nested"]["score"]) is int
+    assert record["nested"]["score"] == 0
+    assert metadata["nested"]["score"] is False
+    assert store.get_by_ids(ids)[0].metadata["nested"]["score"] is False
+    docs = store.similarity_search("example", k=1, filter=Num("score") == 0)
+    assert [doc.page_content for doc in docs] == ["example"]
+
+
+def test_metadata_preflight_json_indexed_nested_mapping_fails_before_embedding(
+    metadata_store_factory: Callable[..., RedisVectorStore],
+) -> None:
+    store = metadata_store_factory(
+        [{"name": "author", "type": "tag", "path": "$.nested.author"}]
+    )
+    with patch.object(type(store.embeddings), "embed_documents") as embed:
+        with pytest.raises(ValueError, match="author"):
+            store.add_texts(
+                ["valid", "invalid"],
+                metadatas=[
+                    {"nested": {"author": "alice"}},
+                    {"nested": {"author": {"name": "bob"}}},
+                ],
+                keys=["valid", "invalid"],
+                batch_size=1,
+            )
+        embed.assert_not_called()
+    assert store.get_by_ids(["valid", "invalid"]) == []
+
+
+def test_metadata_preflight_json_wildcard_numeric_path(
+    metadata_store_factory: Callable[..., RedisVectorStore],
+) -> None:
+    store = metadata_store_factory(
+        [{"name": "score", "type": "numeric", "path": "$.items[*].score"}],
+    )
+    metadata: dict[str, list[dict[str, int]]] = {
+        "items": [{"score": 2}, {"score": True}]
+    }
+    ids = store.add_texts(["example"], metadatas=[metadata])
+    record = store.index.client.json().get(store._redis_keys(ids)[0], ".")
+    assert record["items"] == [{"score": 2}, {"score": 1}]
+    assert type(record["items"][1]["score"]) is int
+    assert metadata["items"][1]["score"] is True
+    docs = store.similarity_search("example", k=1, filter=Num("score") == 1)
+    assert [doc.page_content for doc in docs] == ["example"]
+
+
+def test_metadata_preflight_json_nullable_nested_numeric_array(
+    metadata_store_factory: Callable[..., RedisVectorStore],
+) -> None:
+    store = metadata_store_factory(
+        [{"name": "scores", "type": "numeric", "path": "$.nested.scores"}]
+    )
+    metadata = {"nested": {"scores": [True, None, 2]}}
+    ids = store.add_texts(["example"], metadatas=[metadata])
+    record = store.index.client.json().get(store._redis_keys(ids)[0], ".")
+    assert record["nested"]["scores"] == [1, None, 2]
+    assert type(record["nested"]["scores"][0]) is int
+    assert metadata["nested"]["scores"][0] is True
+    assert store.get_by_ids(ids)[0].metadata["nested"]["scores"] == [True, None, 2]
+    docs = store.similarity_search("example", k=1, filter=Num("scores") == 2)
+    assert [doc.page_content for doc in docs] == ["example"]
+
+
+def test_metadata_preflight_json_tag_with_unsupported_path(
+    metadata_store_factory: Callable[..., RedisVectorStore],
+) -> None:
+    store = metadata_store_factory(
+        [
+            {"name": "tags", "type": "tag"},
+            {"name": "score", "type": "numeric", "path": "$.items[0,1].score"},
+        ]
+    )
+    ids = store.add_texts(["example"], metadatas=[{"tags": [1, 2]}])
+    record = store.index.client.json().get(store._redis_keys(ids)[0], ".")
+    assert record["tags"] == "1|2"
+    docs = store.similarity_search("example", k=1, filter=Tag("tags") == "1")
+    assert [doc.page_content for doc in docs] == ["example"]
+    info = store.index.client.ft(store.config.index_name).info()
+    assert int(info["hash_indexing_failures"]) == 0
+
+
+def test_metadata_preflight_json_preserved_tag_array(
+    metadata_store_factory: Callable[..., RedisVectorStore],
+) -> None:
+    store = metadata_store_factory(
+        [
+            {
+                "name": "tags",
+                "type": "tag",
+                "path": "$.nested.tags",
+                "attrs": {"case_sensitive": True},
+            }
+        ]
+    )
+    metadata = {"nested": {"tags": [1, 2.5, False, "MixedCase"]}}
+    ids = store.add_texts(["example"], metadatas=[metadata])
+    record = store.index.client.json().get(store._redis_keys(ids)[0], ".")
+    assert record["nested"]["tags"] == ["1", "2.5", "false", "MixedCase"]
+    assert metadata["nested"]["tags"][2] is False
+    for tag in ("1", "2.5", "false", "MixedCase"):
+        docs = store.similarity_search("example", k=1, filter=Tag("tags") == tag)
+        assert [doc.page_content for doc in docs] == ["example"]
+    assert not store.similarity_search(
+        "example", k=1, filter=Tag("tags") == "mixedcase"
+    )
+    info = store.index.client.ft(store.config.index_name).info()
+    assert int(info["hash_indexing_failures"]) == 0

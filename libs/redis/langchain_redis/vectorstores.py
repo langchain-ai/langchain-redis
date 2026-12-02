@@ -671,8 +671,9 @@ class RedisVectorStore(VectorStore):
         matches = []
         nested_keys: Set[str] = set()
         direct_fields: Dict[str, Any] = {}
-        # An unsupported path could index a descendant of any list; preserve
-        # its structure instead of flattening it into a legacy TAG string.
+        # An unsupported path could index a descendant of an otherwise
+        # unrecognised list. Preserve those arrays, but still normalise known
+        # TAG fields independently.
         unknown_path = False
         for name, field, expression in paths:
             if expression is None:
@@ -700,7 +701,9 @@ class RedisVectorStore(VectorStore):
                 if isinstance(value, bool):
                     match.full_path.update(fields, int(value))
                 elif isinstance(value, list):
-                    if not all(isinstance(item, (int, float)) for item in value):
+                    if not all(
+                        item is None or isinstance(item, (int, float)) for item in value
+                    ):
                         raise ValueError(
                             f"numeric metadata field {name!r} must contain numbers"
                         )
@@ -715,7 +718,9 @@ class RedisVectorStore(VectorStore):
                 match.full_path.update(
                     fields,
                     [
-                        self._encode_tag_item(item) if isinstance(item, bool) else item
+                        self._encode_tag_item(item)
+                        if isinstance(item, (int, float))
+                        else item
                         for item in value
                     ],
                 )
@@ -724,14 +729,11 @@ class RedisVectorStore(VectorStore):
         # JSON indexing requires the original array (including nested paths).
         # Tuples already represented JSON arrays before metadata preflight.
         for name, value in metadata.items():
-            if (
-                name not in fields
-                or not isinstance(value, list)
-                or name in nested_keys
-                or unknown_path
-            ):
+            if name not in fields or not isinstance(value, list) or name in nested_keys:
                 continue
             field = direct_fields.get(name)
+            if unknown_path and (field is None or field.type != FieldTypes.TAG):
+                continue
             if field is not None and field.type == FieldTypes.NUMERIC:
                 continue
             if field is None and any(isinstance(item, (dict, list)) for item in value):
