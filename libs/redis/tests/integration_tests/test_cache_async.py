@@ -1,18 +1,17 @@
 import os
 
 import pytest
+from langchain_core.embeddings import DeterministicFakeEmbedding
 from langchain_core.outputs import Generation
 
 from langchain_redis import RedisSemanticCache
-from tests.integration_tests.embed_patch import get_embeddings_for_tests
 
 
 @pytest.mark.asyncio
 async def test_async_semantic_cache_update_and_lookup(redis_url: str) -> None:
     # Use a unique name for this test
     cache_name = f"test_cache_{os.urandom(8).hex()}"
-    # Use patched embeddings
-    embeddings = get_embeddings_for_tests()
+    embeddings = DeterministicFakeEmbedding(size=1536)
     cache = RedisSemanticCache(
         embeddings=embeddings,
         redis_url=redis_url,
@@ -38,8 +37,7 @@ async def test_async_semantic_cache_update_and_lookup(redis_url: str) -> None:
 async def test_async_semantic_cache_clear(redis_url: str) -> None:
     # Use a unique name for this test
     cache_name = f"test_cache_{os.urandom(8).hex()}"
-    # Use patched embeddings
-    embeddings = get_embeddings_for_tests()
+    embeddings = DeterministicFakeEmbedding(size=1536)
     cache = RedisSemanticCache(
         embeddings=embeddings,
         redis_url=redis_url,

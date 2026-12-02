@@ -4,10 +4,10 @@ from typing import Any, Dict, Generator
 from uuid import uuid4
 
 import pytest
+from langchain_core.embeddings import DeterministicFakeEmbedding
 from redis import Redis
 
 from langchain_redis import RedisVectorStore
-from tests.integration_tests.embed_patch import FixedEmbeddings
 
 DIMS = 4
 
@@ -45,9 +45,9 @@ def _stored_keys(redis_url: str, index_name: str) -> int:
 def test_other_model_is_rejected_and_nothing_is_written(
     config: Dict[str, Any], redis_url: str, index_name: str
 ) -> None:
-    store = RedisVectorStore(FixedEmbeddings(dimensions=DIMS), **config)
+    store = RedisVectorStore(DeterministicFakeEmbedding(size=DIMS), **config)
     store.add_texts(["alpha", "beta"])
-    other_model = RedisVectorStore(FixedEmbeddings(dimensions=DIMS * 2), **config)
+    other_model = RedisVectorStore(DeterministicFakeEmbedding(size=DIMS * 2), **config)
 
     with pytest.raises(ValueError, match="Embedding 0 has 8 dimensions"):
         other_model.add_texts(["gamma", "delta"])
@@ -64,7 +64,7 @@ def test_new_index_with_wrong_embedding_dimensions_setting(
     """`embedding_dimensions` that disagrees with the model is caught on a new
     index too, before the first document is written."""
     store = RedisVectorStore(
-        FixedEmbeddings(dimensions=DIMS * 2), embedding_dimensions=DIMS, **config
+        DeterministicFakeEmbedding(size=DIMS * 2), embedding_dimensions=DIMS, **config
     )
 
     with pytest.raises(ValueError, match="8 dimensions.*stores 4-dimensional"):
