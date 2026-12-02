@@ -1872,7 +1872,12 @@ class RedisVectorStore(VectorStore):
             # Fall back to extracting metadata fields from result directly
             metadata = self._extract_metadata_from_result(res)
 
-        return Document(page_content=content, metadata=metadata)
+        redis_key = res.get("id")
+        return Document(
+            id=self._ids_from_redis_keys([redis_key])[0] if redis_key else None,
+            page_content=content,
+            metadata=metadata,
+        )
 
     def _extract_metadata_from_result(self, res: Dict[str, Any]) -> Dict[str, Any]:
         """Get metadata fields from a search result without `_metadata_json`."""
@@ -1986,7 +1991,7 @@ class RedisVectorStore(VectorStore):
                 }
 
             lc_doc = Document(
-                id=res[self.config.id_field],
+                id=self._ids_from_redis_keys([res[self.config.id_field]])[0],
                 page_content=fdoc[self.config.content_field],
                 metadata=metadata,
             )
