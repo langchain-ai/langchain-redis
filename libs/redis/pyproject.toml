@@ -54,6 +54,7 @@ codespell = "^2.2.6"
 optional = true
 
 [tool.poetry.group.test_integration.dependencies]
+langchain-tests = "==1.1.9"
 langchain-openai = "^1.0"
 testcontainers = "^4.7.1"
 
