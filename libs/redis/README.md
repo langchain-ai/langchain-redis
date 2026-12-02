@@ -4,6 +4,8 @@ This package contains the LangChain integration with Redis, providing powerful t
 
 ## Installation
 
+Supported Python versions are 3.11, 3.12, and 3.13.
+
 ```bash
 pip install -U langchain-redis
 ```
