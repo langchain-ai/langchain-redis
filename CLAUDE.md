@@ -17,7 +17,7 @@ uv manages dependencies and the project environment at `libs/redis/.venv`.
 From `libs/redis/`, install the dependencies for the task before running Make targets:
 
 ```bash
-uv sync --locked --group test
+uv sync --locked --all-groups
 make test
 uv run --no-sync pytest tests/unit_tests/test_specific.py
 ```
