@@ -79,7 +79,17 @@ source venv/bin/activate  # On Windows: venv\Scripts\activate
 pip install --upgrade langchain-redis langchain-core
 ```
 
-**Option B: Using uv**
+**Option B: Using poetry**
+```bash
+# Update pyproject.toml
+# python = ">=3.10,<3.14"
+# langchain-core = "^1.0"
+
+poetry lock
+poetry install
+```
+
+**Option C: Using uv (recommended)**
 ```bash
 # Update requires-python and dependencies in pyproject.toml.
 
@@ -87,7 +97,7 @@ uv lock
 uv sync
 ```
 
-**Option C: Using requirements.txt**
+**Option D: Using requirements.txt**
 ```txt
 langchain-redis>=0.3.0
 langchain-core>=1.0
