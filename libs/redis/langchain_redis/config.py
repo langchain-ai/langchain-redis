@@ -161,7 +161,7 @@ class RedisConfig(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def check_schema_options(cls, values: Dict) -> Dict:
-        schema = values.pop("schema", None)
+        schema = values.get("schema")
         if schema is None:
             schema = values.get("index_schema")
         options = [
@@ -177,6 +177,7 @@ class RedisConfig(BaseModel):
         if schema is not None:
             # The schema defines the index, whether it's passed as `schema` or
             # `index_schema`, so its settings win over the matching fields.
+            values.pop("schema", None)
             values["index_schema"] = schema
             values["index_name"] = schema.index.name
             values["key_prefix"] = schema.index.prefix
