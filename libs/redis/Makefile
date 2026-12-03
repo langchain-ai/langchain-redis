@@ -8,10 +8,10 @@ TEST_FILE ?= tests/unit_tests/
 integration_test integration_tests: TEST_FILE = tests/integration_tests/
 
 test tests:
-	poetry run pytest $(TEST_FILE)
+	uv run --no-sync pytest $(TEST_FILE)
 
 integration_test integration_tests:
-	poetry run pytest $(TEST_FILE)
+	uv run --no-sync pytest $(TEST_FILE)
 
 ######################
 # LINTING AND FORMATTING
@@ -27,24 +27,24 @@ lint_tests: PYTHON_FILES=tests
 lint_tests: MYPY_CACHE=.mypy_cache_test
 
 lint lint_diff lint_package lint_tests:
-	poetry run ruff check $(PYTHON_FILES)
-	poetry run ruff format $(PYTHON_FILES) --diff
-	poetry run ruff check $(PYTHON_FILES) --select I
-	mkdir -p $(MYPY_CACHE); poetry run mypy $(PYTHON_FILES) --cache-dir $(MYPY_CACHE)
-	poetry check
+	uv run --no-sync ruff check $(PYTHON_FILES)
+	uv run --no-sync ruff format $(PYTHON_FILES) --diff
+	uv run --no-sync ruff check $(PYTHON_FILES) --select I
+	mkdir -p $(MYPY_CACHE); uv run --no-sync mypy $(PYTHON_FILES) --cache-dir $(MYPY_CACHE)
+	uv lock --check
 
 format format_diff:
-	poetry run ruff format $(PYTHON_FILES)
-	poetry run ruff check $(PYTHON_FILES) --select I --fix
+	uv run --no-sync ruff format $(PYTHON_FILES)
+	uv run --no-sync ruff check $(PYTHON_FILES) --select I --fix
 
 spell_check:
-	poetry run codespell --toml pyproject.toml
+	uv run --no-sync codespell --toml pyproject.toml
 
 spell_fix:
-	poetry run codespell --toml pyproject.toml -w
+	uv run --no-sync codespell --toml pyproject.toml -w
 
 check_imports: $(shell find langchain_redis -name '*.py')
-	poetry run python ./scripts/check_imports.py $^
+	uv run --no-sync python ./scripts/check_imports.py $^
 
 ######################
 # HELP

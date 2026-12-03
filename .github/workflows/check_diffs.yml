@@ -19,9 +19,6 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  POETRY_VERSION: "1.7.1"
-
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -39,7 +36,7 @@ jobs:
       dirs-to-lint: ${{ steps.set-matrix.outputs.dirs-to-lint }}
       dirs-to-test: ${{ steps.set-matrix.outputs.dirs-to-test }}
   lint:
-    name: cd ${{ matrix.working-directory }}
+    name: ${{ matrix.working-directory }}
     needs: [ build ]
     if: ${{ needs.build.outputs.dirs-to-lint != '[]' }}
     strategy:
@@ -51,7 +48,7 @@ jobs:
     secrets: inherit
 
   test:
-    name: cd ${{ matrix.working-directory }}
+    name: ${{ matrix.working-directory }}
     needs: [ build ]
     if: ${{ needs.build.outputs.dirs-to-test != '[]' }}
     strategy:
@@ -63,7 +60,7 @@ jobs:
     secrets: inherit
 
   compile-integration-tests:
-    name: cd ${{ matrix.working-directory }}
+    name: ${{ matrix.working-directory }}
     needs: [ build ]
     if: ${{ needs.build.outputs.dirs-to-test != '[]' }}
     strategy:

@@ -1,5 +1,8 @@
 # Migration Guide: LangChain v1.0
 
+> This guide documents the v0.3.0 migration. For the current supported
+> Python versions, see the [installation requirements](../README.md#installation).
+
 ## Overview
 
 `langchain-redis` v0.3.0 adds support for LangChain v1.0. This guide helps you migrate your applications to use the latest version.
@@ -86,7 +89,15 @@ poetry lock
 poetry install
 ```
 
-**Option C: Using requirements.txt**
+**Option C: Using uv (recommended)**
+```bash
+# Update requires-python and dependencies in pyproject.toml.
+
+uv lock
+uv sync
+```
+
+**Option D: Using requirements.txt**
 ```txt
 langchain-redis>=0.3.0
 langchain-core>=1.0

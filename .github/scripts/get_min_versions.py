@@ -1,7 +1,8 @@
-import re
 import sys
 
-from packaging.version import parse as parse_version
+from packaging.requirements import Requirement
+from packaging.specifiers import SpecifierSet
+from packaging.version import Version
 
 try:
     import tomllib
@@ -12,30 +13,18 @@ MIN_VERSION_LIBS = ["langchain-core"]
 
 
 def get_min_version(version: str) -> str:
-    # case ^x.x.x
-    _match = re.match(r"^\^(\d+(?:\.\d+){0,2})$", version)
-    if _match:
-        return _match.group(1)
-
-    # case >=x.x.x,<y.y.y
-    _match = re.match(r"^>=(\d+(?:\.\d+){0,2}),<(\d+(?:\.\d+){0,2})$", version)
-    if _match:
-        _min = _match.group(1)
-        _max = _match.group(2)
-        assert parse_version(_min) < parse_version(_max)
-        return _min
-
-    # case >=x.x.x (without upper bound)
-    _match = re.match(r"^>=(\d+(?:\.\d+){0,2})$", version)
-    if _match:
-        return _match.group(1)
-
-    # case x.x.x
-    _match = re.match(r"^(\d+(?:\.\d+){0,2})$", version)
-    if _match:
-        return _match.group(1)
-
-    raise ValueError(f"Unrecognized version format: {version}")
+    specifiers = SpecifierSet(version)
+    lower_bounds = [
+        Version(specifier.version)
+        for specifier in specifiers
+        if specifier.operator in (">=", "==") and "*" not in specifier.version
+    ]
+    if not lower_bounds:
+        raise ValueError(f"No inclusive minimum version in: {version}")
+    minimum = max(lower_bounds)
+    if minimum not in specifiers:
+        raise ValueError(f"Minimum version {minimum} is excluded by: {version}")
+    return str(minimum)
 
 
 def get_min_version_from_toml(toml_path: str):
@@ -43,8 +32,10 @@ def get_min_version_from_toml(toml_path: str):
     with open(toml_path, "rb") as file:
         toml_data = tomllib.load(file)
 
-    # Get the dependencies from tool.poetry.dependencies
-    dependencies = toml_data["tool"]["poetry"]["dependencies"]
+    dependencies = {}
+    for dependency in toml_data["project"]["dependencies"]:
+        requirement = Requirement(dependency)
+        dependencies[requirement.name] = str(requirement.specifier)
 
     # Initialize a dictionary to store the minimum versions
     min_versions = {}

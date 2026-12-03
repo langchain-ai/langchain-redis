@@ -4,6 +4,8 @@ This package contains the LangChain integration with Redis, providing powerful t
 
 ## Installation
 
+Supported Python versions are 3.11 through 3.15.
+
 ```bash
 pip install -U langchain-redis
 ```
@@ -548,14 +550,14 @@ For more detailed examples and use cases, please refer to the `docs/` directory 
 
 ## Contributing / Development
 
-The library is rooted at `libs/redis`. For all the commands below, `cd` to `libs/redis`:
+Development uses [uv](https://docs.astral.sh/uv/getting-started/installation/) for dependencies and virtual environments. Run the commands below from `libs/redis`.
 
 ### Unit Tests
 
 To install dependencies for unit tests:
 
 ```bash
-poetry install --with test
+uv sync --locked --group test
 ```
 
 To run unit tests:
@@ -581,7 +583,7 @@ export OPENAI_API_KEY=sk-J3nnYJ3nnYWh0Can1Turnt0Ug1VeMe50mth1n1cAnH0ld0n2
 To install dependencies for integration tests:
 
 ```bash
-poetry install --with test,test_integration
+uv sync --locked --group test --group test-integration
 ```
 
 To run integration tests:
@@ -595,7 +597,7 @@ make integration_tests
 Install langchain-redis development requirements (for running langchain, running examples, linting, formatting, spell checking, tests, and coverage):
 
 ```bash
-poetry install --with lint,typing,test,test_integration,codespell
+uv sync --locked --all-groups
 ```
 
 Then verify dependency installation:

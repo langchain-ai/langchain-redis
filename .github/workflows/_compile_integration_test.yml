@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 env:
-  POETRY_VERSION: "1.7.1"
+  UV_VERSION: "0.13.12"
 
 jobs:
   build:
@@ -26,7 +26,9 @@ jobs:
           - "3.11"
           - "3.12"
           - "3.13"
-    name: "poetry run pytest -m compile tests/integration_tests #${{ matrix.python-version }}"
+          - "3.14"
+          - "3.15"
+    name: "Integration test compilation (Python ${{ matrix.python-version }})"
     steps:
       - uses: actions/checkout@v7
 
@@ -36,21 +38,21 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libopenblas-dev liblapack-dev gfortran
 
-      - name: Set up Python ${{ matrix.python-version }} + Poetry ${{ env.POETRY_VERSION }}
-        uses: "./.github/actions/poetry_setup"
+      - name: Set up Python and uv
+        uses: astral-sh/setup-uv@v10.4.1
         with:
+          version: ${{ env.UV_VERSION }}
           python-version: ${{ matrix.python-version }}
-          poetry-version: ${{ env.POETRY_VERSION }}
           working-directory: ${{ inputs.working-directory }}
-          cache-key: compile-integration
+          enable-cache: "true"
 
       - name: Install integration dependencies
         shell: bash
-        run: poetry install --with=test_integration,test
+        run: uv sync --locked --group test --group test-integration
 
       - name: Check integration tests compile
         shell: bash
-        run: poetry run pytest -m compile tests/integration_tests
+        run: uv run --no-sync pytest -m compile tests/integration_tests
 
       - name: Ensure the tests did not create any additional files
         shell: bash
