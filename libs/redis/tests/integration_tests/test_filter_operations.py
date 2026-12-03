@@ -5,14 +5,16 @@ from typing import Any, Callable, Dict, List, Optional, Set
 from uuid import uuid4
 
 import pytest
-from langchain_core.embeddings import Embeddings
 from redisvl.query.filter import FilterExpression, Tag  # type: ignore[import]
 from redisvl.redis.utils import hashify  # type: ignore[import]
 from redisvl.schema import FieldTypes, IndexSchema  # type: ignore[import]
 
 from langchain_redis import RedisVectorStore
+from tests.integration_tests.embed_patch import (
+    CONSTANT_EMBEDDING_DIMS,
+    ConstantEmbeddings,
+)
 
-DIMS = 4
 TEAM_FIELD = "team"
 DOC_ID_FIELD = "doc_id"
 TEAM_A = "team_a"
@@ -28,16 +30,6 @@ METADATA_SCHEMA = [
     {"name": DOC_ID_FIELD, "type": "tag"},
 ]
 QUERY = "any query"
-
-
-class ConstantEmbeddings(Embeddings):
-    """All texts share one vector; these tests assert sets, not rankings."""
-
-    def embed_documents(self, texts: List[str]) -> List[List[float]]:
-        return [[0.1] * DIMS for _ in texts]
-
-    def embed_query(self, text: str) -> List[float]:
-        return [0.1] * DIMS
 
 
 def _make_store(
@@ -80,7 +72,7 @@ def _make_custom_marker_store(
             "name": "embedding",
             "type": "vector",
             "attrs": {
-                "dims": DIMS,
+                "dims": CONSTANT_EMBEDDING_DIMS,
                 "distance_metric": "cosine",
                 "algorithm": "flat",
                 "datatype": "float32",

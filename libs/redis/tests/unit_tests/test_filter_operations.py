@@ -8,6 +8,8 @@ from unittest.mock import MagicMock, call, patch
 
 import pytest
 from langchain_core.embeddings import Embeddings
+from redis.client import NEVER_DECODE
+from redis.connection import Encoder
 from redisvl.index.index import BulkResult  # type: ignore[import]
 from redisvl.query.filter import (  # type: ignore[import]
     FilterExpression,
@@ -26,6 +28,7 @@ TEAM_VALUE = "alpha"
 USER_FILTER = Tag(TEAM_FIELD) == TEAM_VALUE
 _MATCH_ALL_ERROR = "refuses filters that match all documents"
 _UNINITIALIZED_FILTER_ERROR = "specific, initialized filter expression"
+FLOAT32_BYTES_OF_0_1 = b"\xcd\xcc\xcc\x3d"
 
 
 class MockEmbeddings(Embeddings):
@@ -395,6 +398,7 @@ def test_fetch_records_by_keys_uses_non_transactional_hash_pipeline(
 ) -> None:
     """HASH ownership reads remain safe across Redis Cluster hash slots."""
     client = MagicMock()
+    client.get_encoder.return_value = Encoder("utf-8", "strict", False)
     pipe = client.pipeline.return_value.__enter__.return_value
     pipe.execute.return_value = [{b"text": b"owned"}, {}]
     _fake(store).client = client
@@ -404,7 +408,26 @@ def test_fetch_records_by_keys_uses_non_transactional_hash_pipeline(
         None,
     ]
     client.pipeline.assert_called_once_with(transaction=False)
-    assert pipe.hgetall.call_args_list == [call("prefix:a"), call("prefix:b")]
+    assert pipe.execute_command.call_args_list == [
+        call("HGETALL", "prefix:a", **{NEVER_DECODE: True}),
+        call("HGETALL", "prefix:b", **{NEVER_DECODE: True}),
+    ]
+
+
+def test_fetch_records_by_keys_decodes_hash_text_with_the_client_encoder(
+    store: RedisVectorStore,
+) -> None:
+    client = MagicMock()
+    client.get_encoder.return_value = Encoder("latin-1", "strict", True)
+    pipe = client.pipeline.return_value.__enter__.return_value
+    pipe.execute.return_value = [
+        {b"text": "café".encode("latin-1"), b"embedding": FLOAT32_BYTES_OF_0_1}
+    ]
+    _fake(store).client = client
+
+    assert store._fetch_records_by_keys(["prefix:a"]) == [
+        {"text": "café", "embedding": FLOAT32_BYTES_OF_0_1}
+    ]
 
 
 def test_delete_by_filter_scopes_to_index_name(store: RedisVectorStore) -> None:
