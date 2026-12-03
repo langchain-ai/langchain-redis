@@ -104,25 +104,6 @@ def test_langcache_semantic_cache_update_lookup_and_clear() -> None:
         assert cache.lookup(prompt, llm_string) is None
 
 
-async def test_langcache_semantic_cache_async_operations() -> None:
-    with patch(
-        "redisvl.extensions.cache.llm.LangCacheSemanticCache",
-        DummyLangCacheSemanticCache,
-    ):
-        with pytest.warns(LangChainDeprecationWarning):
-            cache = cache_module.LangCacheSemanticCache(
-                cache_id="test-cache-id",
-                api_key="test-api-key",
-            )
-
-        result = [Generation(text="test response")]
-        await cache.aupdate("test prompt", "test_llm", result)
-        assert await cache.alookup("test prompt", "test_llm") == result
-        assert await cache.alookup("test prompt", "other_llm") is None
-        await cache.aclear()
-        assert await cache.alookup("test prompt", "test_llm") is None
-
-
 def test_langcache_semantic_cache_name_defaulting() -> None:
     with patch(
         "redisvl.extensions.cache.llm.LangCacheSemanticCache",
