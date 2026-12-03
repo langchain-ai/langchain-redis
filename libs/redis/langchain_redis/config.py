@@ -85,6 +85,10 @@ class RedisConfig(BaseModel):
             Defaults to `'|'`.
         metadata_schema (Optional[List[Dict[str, Any]]]): Schema for metadata fields.
         index_schema (Optional[IndexSchema]): Full index schema definition.
+
+            Also accepted as `schema`. Its index name, key prefix, key separator
+            and storage type replace `index_name`, `key_prefix`,
+            `key_separator` and `storage_type`.
         schema_path (Optional[str]): Path to a YAML file containing the index schema.
         return_keys (bool): Whether to return keys after adding documents.
 
@@ -170,13 +174,14 @@ class RedisConfig(BaseModel):
                 "Only one of 'index_schema', 'schema_path', "
                 "or 'metadata_schema' can be specified."
             )
-        if "schema" in values:
-            schema = values.pop("schema")
+        if schema is not None:
+            # The schema defines the index, whether it's passed as `schema` or
+            # `index_schema`, so its settings win over the matching fields.
+            values.pop("schema", None)
+            values["index_schema"] = schema
             values["index_name"] = schema.index.name
             values["key_prefix"] = schema.index.prefix
             values["storage_type"] = schema.index.storage_type.value
-            values["index_schema"] = schema
-        if schema is not None:
             values["key_separator"] = schema.index.key_separator
 
         return values
@@ -385,6 +390,9 @@ class RedisConfig(BaseModel):
                 compatible with RedisVL.
             - The YAML file is loaded by `to_index_schema()` and used as-is to
                 build the index.
+            - The config's `index_name`, `key_prefix` and `storage_type` aren't
+                read from the file. A `RedisVectorStore` built with this config
+                sets them from the index it creates.
             - This method is particularly useful when index structures are defined
                 externally in YAML files.
             - Ensure that the YAML file is correctly formatted and accessible at

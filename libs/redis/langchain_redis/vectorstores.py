@@ -577,6 +577,7 @@ class RedisVectorStore(VectorStore):
             # RedisVL schema. A real SearchIndex always does.
             return
 
+        self.config.index_name = schema.index.name
         self.config.storage_type = schema.index.storage_type.value
 
         vector_field = schema.fields.get(self.config.embedding_field)
