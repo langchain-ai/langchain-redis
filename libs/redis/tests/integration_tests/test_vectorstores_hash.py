@@ -1,6 +1,6 @@
 import math
 from pathlib import Path
-from typing import List, Optional, Tuple, Union, cast
+from typing import Callable, List, Optional, Tuple, Union, cast
 
 import numpy as np
 import pytest
@@ -1430,3 +1430,34 @@ def test_redis_from_documents_with_preconfigured_redis_client(
     assert "b" in output[0].metadata.values()
     # Clean up
     vector_store.index.delete(drop=True)
+
+
+@pytest.mark.parametrize("case_sensitive", [True, False])
+@pytest.mark.parametrize("flag", [True, False])
+def test_metadata_preflight_boolean_tag_scalar_and_list(
+    metadata_store_factory: Callable[..., RedisVectorStore],
+    case_sensitive: bool,
+    flag: bool,
+) -> None:
+    store = metadata_store_factory(
+        [
+            {
+                "name": "flag",
+                "type": "tag",
+                "attrs": {"case_sensitive": case_sensitive, "separator": "|"},
+            }
+        ],
+        storage_type="hash",
+    )
+    store.add_texts(
+        ["scalar", "list"],
+        metadatas=[{"flag": flag}, {"flag": [flag, "MixedCase"]}],
+    )
+    docs = store.similarity_search(
+        "scalar", k=2, filter=Tag("flag") == str(flag).lower()
+    )
+    assert {doc.page_content for doc in docs} == {"scalar", "list"}
+    docs = store.similarity_search("list", k=2, filter=Tag("flag") == "MixedCase")
+    assert [doc.page_content for doc in docs] == ["list"]
+    docs = store.similarity_search("list", k=2, filter=Tag("flag") == "mixedcase")
+    assert len(docs) == (0 if case_sensitive else 1)

@@ -3793,4 +3793,4 @@ langcache = ["langcache"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.11,<3.14"
-content-hash = "cd12c86a95c775198e8097fb4bfaf5638461a1e9f915843197e7d938e111addf"
+content-hash = "cbaceaac135ada5b162b59d1e32eaa68195e720e44362047ebd0befa66886cee"

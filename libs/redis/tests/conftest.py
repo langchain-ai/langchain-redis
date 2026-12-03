@@ -1,7 +1,11 @@
 import os
-from typing import Generator
+from typing import Any, Callable, Generator
 
 import pytest
+from langchain_core.embeddings import DeterministicFakeEmbedding
+from ulid import ULID
+
+from langchain_redis import RedisConfig, RedisVectorStore
 
 try:
     from testcontainers.core.container import DockerContainer  # type: ignore[import]
@@ -76,3 +80,44 @@ def setup_openai_api_key() -> None:
         # If we have a key in the alternate env var, use it
         if api_key:
             os.environ["OPENAI_API_KEY"] = api_key
+
+
+@pytest.fixture
+def metadata_store_factory(
+    redis_url: str,
+) -> Generator[Callable[..., RedisVectorStore], None, None]:
+    """Create isolated vector stores for metadata integration tests."""
+    stores: list[RedisVectorStore] = []
+
+    def make_store(
+        metadata_schema: list[dict[str, Any]],
+        storage_type: str = "json",
+        with_metadata_json: bool = True,
+    ) -> RedisVectorStore:
+        index_name = f"metadata_preflight_{ULID()}"
+        config = RedisConfig(
+            index_name=index_name,
+            redis_url=redis_url,
+            storage_type=storage_type,
+            embedding_dimensions=8,
+            metadata_schema=metadata_schema,
+        )
+        if not with_metadata_json:
+            schema = config.to_index_schema()
+            del schema.fields["_metadata_json"]
+            config = RedisConfig(
+                index_name=index_name,
+                redis_url=redis_url,
+                storage_type=storage_type,
+                schema=schema,
+                embedding_dimensions=8,
+            )
+        store = RedisVectorStore(DeterministicFakeEmbedding(size=8), config=config)
+        stores.append(store)
+        return store
+
+    try:
+        yield make_store
+    finally:
+        for store in reversed(stores):
+            store.index.delete(drop=True)
