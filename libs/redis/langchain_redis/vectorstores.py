@@ -19,6 +19,12 @@ from typing import (
 )
 
 import numpy as np
+from jsonpath_ng import Fields  # type: ignore[import-untyped]
+from jsonpath_ng.exceptions import (  # type: ignore[import-untyped]
+    JsonPathLexerError,
+    JsonPathParserError,
+)
+from jsonpath_ng.ext import parse as parse_json_path  # type: ignore[import-untyped]
 from langchain_core._api import warn_deprecated
 from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
@@ -633,6 +639,118 @@ class RedisVectorStore(VectorStore):
                     "index was created with, or a new index_name."
                 ) from e
 
+    @staticmethod
+    def _encode_tag_item(value: Any) -> str:
+        """Encode boolean TAG values consistently, without changing string case."""
+        return str(value).lower() if isinstance(value, bool) else str(value)
+
+    def _json_metadata_paths(self) -> List[tuple[str, Any, Any]]:
+        """Resolve schema paths rather than assuming each alias is a JSON key."""
+        paths = []
+        for name, field in self._index.schema.fields.items():
+            if name in (_INDEX_NAME_FIELD, "_metadata_json"):
+                continue
+            path = getattr(field, "path", None)
+            try:
+                expression = parse_json_path(path) if path else Fields(name)
+            except (JsonPathLexerError, JsonPathParserError):
+                # Redis supports JSONPath expressions beyond those understood by
+                # jsonpath-ng. Keep native values for such schemas rather than
+                # rejecting previously valid writes based on a different parser.
+                expression = None
+            paths.append((name, field, expression))
+        return paths
+
+    def _prepare_json_metadata(
+        self,
+        metadata: Dict[str, Any],
+        serialized: str,
+        paths: List[tuple[str, Any, Any]],
+    ) -> Dict[str, Any]:
+        """Preflight JSON values while preserving native types and index paths."""
+        # A JSON round trip both copies nested data and restores the tuple-to-array
+        # representation used by RedisJSON. Never mutate the caller's metadata.
+        fields: Dict[str, Any] = json.loads(serialized)
+        for name in (_INDEX_NAME_FIELD, "_metadata_json"):
+            fields.pop(name, None)
+        for name in list(fields):
+            if fields[name] is None:
+                del fields[name]
+
+        matches = []
+        nested_keys: Set[str] = set()
+        direct_fields: Dict[str, Any] = {}
+        # An unsupported path could index a descendant of an otherwise
+        # unrecognised list. Preserve those arrays, but still normalise known
+        # TAG fields independently.
+        unknown_path = False
+        for name, field, expression in paths:
+            if expression is None:
+                unknown_path = True
+                continue
+            for match in expression.find(fields):
+                root = match
+                while root.context is not None and root.context.context is not None:
+                    root = root.context
+                if isinstance(root.path, Fields):
+                    if root is match:
+                        for key in root.path.fields:
+                            direct_fields[key] = field
+                    else:
+                        nested_keys.update(root.path.fields)
+                matches.append((name, field, match))
+
+        for name, field, match in matches:
+            value = match.value
+            if isinstance(value, dict):
+                raise ValueError(
+                    f"indexed metadata field {name!r} cannot contain a mapping"
+                )
+            if field.type == FieldTypes.NUMERIC:
+                if isinstance(value, bool):
+                    match.full_path.update(fields, int(value))
+                elif isinstance(value, list):
+                    if not all(
+                        item is None or isinstance(item, (int, float)) for item in value
+                    ):
+                        raise ValueError(
+                            f"numeric metadata field {name!r} must contain numbers"
+                        )
+                    match.full_path.update(
+                        fields,
+                        [
+                            int(item) if isinstance(item, bool) else item
+                            for item in value
+                        ],
+                    )
+            elif field.type == FieldTypes.TAG and isinstance(value, list):
+                match.full_path.update(
+                    fields,
+                    [
+                        self._encode_tag_item(item)
+                        if isinstance(item, (int, float))
+                        else item
+                        for item in value
+                    ],
+                )
+
+        # Preserve the legacy joining of top-level Python lists, except where
+        # JSON indexing requires the original array (including nested paths).
+        # Tuples already represented JSON arrays before metadata preflight.
+        for name, value in metadata.items():
+            if name not in fields or not isinstance(value, list) or name in nested_keys:
+                continue
+            field = direct_fields.get(name)
+            if unknown_path and (field is None or field.type != FieldTypes.TAG):
+                continue
+            if field is not None and field.type == FieldTypes.NUMERIC:
+                continue
+            if field is None and any(isinstance(item, (dict, list)) for item in value):
+                continue
+            separator = self._tag_separator(field.name if field is not None else name)
+            fields[name] = separator.join(self._encode_tag_item(item) for item in value)
+        return fields
+
     def add_texts(
         self,
         texts: Iterable[str],
@@ -744,20 +862,82 @@ class RedisVectorStore(VectorStore):
         if redis_keys:
             self._validate_write_ownership(redis_keys)
 
-        # Generate embeddings for all texts
+        # Preflight every metadata record before embedding any text or writing any
+        # batch. Preserve original types in _metadata_json while preparing only
+        # Redis-supported values for separately indexed fields.
+        index_name_field = self._index.schema.fields.get(_INDEX_NAME_FIELD)
+        has_metadata_json_field = "_metadata_json" in self._index.schema.fields
+        prepared_metadata: List[tuple[Optional[str], Dict[str, Any]]] = []
+        is_json = self.config.storage_type == StorageType.JSON.value
+        json_paths = self._json_metadata_paths() if is_json else []
+        for metadata in metadatas or [{}] * len(texts_list):
+            try:
+                serialized = (
+                    json.dumps(metadata) if has_metadata_json_field or is_json else None
+                )
+            except (TypeError, ValueError) as exc:
+                raise ValueError("metadata must be JSON serialisable") from exc
+            metadata_json = serialized if has_metadata_json_field else None
+            if is_json:
+                assert serialized is not None
+                fields = self._prepare_json_metadata(metadata, serialized, json_paths)
+                prepared_metadata.append((metadata_json, fields))
+                continue
+
+            fields = {}
+            for field_name, field_value in metadata.items():
+                if (
+                    field_name in (_INDEX_NAME_FIELD, "_metadata_json")
+                    or field_value is None
+                ):
+                    continue
+                field = self._index.schema.fields.get(field_name)
+                if isinstance(field_value, bool):
+                    fields[field_name] = (
+                        int(field_value)
+                        if field is not None and field.type == FieldTypes.NUMERIC
+                        else str(field_value).lower()
+                    )
+                elif isinstance(field_value, list):
+                    if field is not None and field.type == FieldTypes.NUMERIC:
+                        raise ValueError(
+                            f"numeric metadata field {field_name!r} "
+                            "cannot contain a list"
+                        )
+                    fields[field_name] = self._tag_separator(field_name).join(
+                        self._encode_tag_item(item) for item in field_value
+                    )
+                elif isinstance(field_value, dict):
+                    if field is not None:
+                        raise ValueError(
+                            f"indexed metadata field {field_name!r} "
+                            "cannot contain a mapping"
+                        )
+                    if has_metadata_json_field:
+                        continue  # the original nested value remains in _metadata_json
+                    raise ValueError(
+                        f"metadata field {field_name!r} "
+                        "cannot store a mapping in a Redis HASH"
+                    )
+                elif isinstance(field_value, (str, int, float)) or (
+                    isinstance(field_value, bytes)
+                ):
+                    fields[field_name] = field_value
+                else:
+                    raise ValueError(
+                        f"metadata field {field_name!r} has an unsupported value type"
+                    )
+            prepared_metadata.append((metadata_json, fields))
+
         document_embeddings = self._embeddings.embed_documents(texts_list)
         self._check_embedding_dimensions(document_embeddings)
 
-        # Check if schema has _index_name and _metadata_json fields
-        index_name_field = self._index.schema.fields.get(_INDEX_NAME_FIELD)
-        has_metadata_json_field = "_metadata_json" in self._index.schema.fields
-
         # Build records to load to SearchIndex
         records = []
-        for text, embedding, metadata in zip(
+        for text, embedding, (metadata_json, fields) in zip(
             texts_list,
             document_embeddings,
-            metadatas or [{}] * len(texts_list),
+            prepared_metadata,
         ):
             record = {
                 self.config.content_field: text,
@@ -768,25 +948,9 @@ class RedisVectorStore(VectorStore):
                 ),
             }
 
-            # Only add _metadata_json if the field exists in the schema
-            if has_metadata_json_field:
-                metadata_json = json.dumps(metadata)
+            if metadata_json is not None:
                 record["_metadata_json"] = metadata_json
-            for field_name, field_value in metadata.items():
-                # _index_name is reserved for the internal ownership marker. The
-                # caller's value remains available through _metadata_json.
-                if field_name == _INDEX_NAME_FIELD:
-                    continue
-                # Skip empty values
-                if field_value is None:
-                    continue
-                # Convert lists to tag strings with separator
-                elif isinstance(field_value, list):
-                    record[field_name] = self._tag_separator(field_name).join(
-                        field_value
-                    )
-                else:
-                    record[field_name] = field_value
+            record.update(fields)
 
             # Assign the protected marker after user metadata so it cannot be
             # overridden by a conflicting metadata field.
