@@ -2,6 +2,8 @@ import importlib
 from typing import Any, Dict, List, Optional
 from unittest.mock import patch
 
+import pytest
+from langchain_core._api import LangChainDeprecationWarning
 from langchain_core.outputs import Generation
 
 import langchain_redis.cache as cache_module
@@ -72,10 +74,20 @@ def test_langcache_semantic_cache_update_lookup_and_clear() -> None:
         "redisvl.extensions.cache.llm.LangCacheSemanticCache",
         DummyLangCacheSemanticCache,
     ):
-        cache = LangCacheSemanticCache(
-            cache_id="test-cache-id",
-            api_key="test-api-key",
-        )
+        with pytest.warns(
+            LangChainDeprecationWarning,
+            match="LangCacheSemanticCache is deprecated.*end of life",
+        ) as recorded:
+            cache = LangCacheSemanticCache(
+                cache_id="test-cache-id",
+                api_key="test-api-key",
+            )
+
+        assert len(recorded) == 1
+        assert recorded[0].filename == __file__
+        message = str(recorded[0].message)
+        assert "until LangCache support fully ends" in message
+        assert "No removal date or version is scheduled" in message
 
         prompt = "test prompt"
         llm_string = "test_llm"
@@ -90,6 +102,25 @@ def test_langcache_semantic_cache_update_lookup_and_clear() -> None:
 
         cache.clear()
         assert cache.lookup(prompt, llm_string) is None
+
+
+async def test_langcache_semantic_cache_async_operations() -> None:
+    with patch(
+        "redisvl.extensions.cache.llm.LangCacheSemanticCache",
+        DummyLangCacheSemanticCache,
+    ):
+        with pytest.warns(LangChainDeprecationWarning):
+            cache = cache_module.LangCacheSemanticCache(
+                cache_id="test-cache-id",
+                api_key="test-api-key",
+            )
+
+        result = [Generation(text="test response")]
+        await cache.aupdate("test prompt", "test_llm", result)
+        assert await cache.alookup("test prompt", "test_llm") == result
+        assert await cache.alookup("test prompt", "other_llm") is None
+        await cache.aclear()
+        assert await cache.alookup("test prompt", "test_llm") is None
 
 
 def test_langcache_semantic_cache_name_defaulting() -> None:
