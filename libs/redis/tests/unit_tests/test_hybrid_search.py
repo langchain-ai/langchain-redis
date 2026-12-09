@@ -47,6 +47,7 @@ class FakeSearchIndex:
     redis_version = "8.4.0"
     info_calls = 0
     rows: List[Dict[str, Any]] = []
+    attributes: List[List[Any]] = []
     last_instance: Optional["FakeSearchIndex"] = None
 
     def __init__(self, schema: Any = None, **kwargs: Any):
@@ -83,6 +84,9 @@ class FakeSearchIndex:
         self.captured_query = query
         return list(type(self).rows)
 
+    def info(self) -> Dict[str, Any]:
+        return {"attributes": type(self).attributes}
+
     def key(self, id: str) -> str:
         return f"{INDEX_NAME}:{id}"
 
@@ -99,6 +103,7 @@ def store() -> RedisVectorStore:
 def reset_fake_index() -> None:
     FakeSearchIndex.redis_version = "8.4.0"
     FakeSearchIndex.info_calls = 0
+    FakeSearchIndex.attributes = []
     FakeSearchIndex.rows = [
         {
             "text": QUERY,
@@ -358,3 +363,46 @@ def test_full_text_search_builds_text_query(store: RedisVectorStore) -> None:
     docs = store.full_text_search(QUERY, text_fields={"title": 5.0, "text": 1.0})
     assert isinstance(_captured(store), TextQuery)
     assert docs[0].page_content == QUERY
+
+
+@pytest.mark.parametrize("method", ["ft_hybrid", "aggregate"])
+def test_hybrid_search_rejects_an_attribute_aliased_as_key(
+    store: RedisVectorStore, method: str
+) -> None:
+    """An alias such as `stored_key AS __key` would be loaded in place of the keys."""
+    FakeSearchIndex.attributes = [
+        ["identifier", "stored_key", "attribute", "__key", "type", "TAG"]
+    ]
+    with pytest.raises(ValueError, match="named or aliased '__key'"):
+        store.hybrid_search(QUERY, method=method)
+
+
+@pytest.mark.parametrize("method", ["ft_hybrid", "aggregate"])
+def test_hybrid_search_rejects_a_key_hidden_by_a_hash_field(
+    store: RedisVectorStore, method: str
+) -> None:
+    """A `__key` HASH field written by an earlier version replaces the loaded key."""
+    other_key = f"{INDEX_NAME}:doc-b"
+    row = {
+        **FakeSearchIndex.rows[0],
+        "_metadata_json": json.dumps({"__key": other_key}),
+    }
+    FakeSearchIndex.rows = [{**row, "__key": other_key}]
+    with pytest.raises(ValueError, match="Delete the document and add it again"):
+        store.hybrid_search(QUERY, method=method)
+
+    # Written without the HASH field, the loaded key is the document's own
+    FakeSearchIndex.rows = [{**row, "__key": f"{INDEX_NAME}:doc-a"}]
+    [doc] = store.hybrid_search(QUERY, method=method)
+    assert doc.id == "doc-a"
+
+
+def test_hybrid_search_loads_the_metadata_json_on_hash_without_metadata(
+    store: RedisVectorStore,
+) -> None:
+    """The check above needs `_metadata_json` even when metadata isn't returned."""
+    with patch("langchain_redis.vectorstores.HybridQuery", wraps=HybridQuery) as query:
+        [doc] = store.hybrid_search(QUERY, method="ft_hybrid", return_metadata=False)
+
+    assert "_metadata_json" in query.call_args.kwargs["return_fields"]
+    assert doc.metadata == {}

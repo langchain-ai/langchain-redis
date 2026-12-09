@@ -59,6 +59,9 @@ from langchain_redis.version import __lib_name__
 
 Matrix = Union[List[List[float]], List[np.ndarray], np.ndarray]
 _INDEX_NAME_FIELD = "_index_name"
+# Hybrid search loads each document's Redis key under this name. A HASH field or an
+# index attribute with the same name takes its place, so a result would get another id.
+_REDIS_KEY_FIELD = "__key"
 
 
 def _drop_with_vectors(kwargs: Dict[str, Any]) -> None:
@@ -504,6 +507,7 @@ class RedisVectorStore(VectorStore):
 
         # Lazily-probed FT.HYBRID support (None until first hybrid search)
         self._ft_hybrid_support: Optional[bool] = None
+        self._redis_key_attribute_checked = False
 
         # 3. Determine embedding dimensions if not explicitly set
         if self.config.embedding_dimensions is None:
@@ -887,8 +891,11 @@ class RedisVectorStore(VectorStore):
 
             fields = {}
             for field_name, field_value in metadata.items():
+                # A `__key` HASH field would replace the document's key in hybrid
+                # search results; the value stays in _metadata_json.
                 if (
-                    field_name in (_INDEX_NAME_FIELD, "_metadata_json")
+                    field_name
+                    in (_INDEX_NAME_FIELD, "_metadata_json", _REDIS_KEY_FIELD)
                     or field_value is None
                 ):
                     continue
@@ -1494,6 +1501,52 @@ class RedisVectorStore(VectorStore):
         key_prefix = self._index.key("")
         return [key.removeprefix(key_prefix) for key in redis_keys]
 
+    def _check_no_redis_key_attribute(self) -> None:
+        """Refuse hybrid search on an index with an attribute named `__key`.
+
+        The attribute would be loaded in place of each document's Redis key. An alias
+        such as `stored_key AS __key` only shows in the live index, so it is read from
+        FT.INFO, once per store.
+        """
+        if self._redis_key_attribute_checked:
+            return
+        try:
+            attributes = self._index.info().get("attributes", [])
+        except Exception:
+            return  # e.g. FT.INFO not allowed for this user: search as before
+        for attribute in attributes:
+            names = dict(zip(attribute[::2], attribute[1::2]))
+            if _REDIS_KEY_FIELD in (names.get("identifier"), names.get("attribute")):
+                raise ValueError(
+                    f"'{_REDIS_KEY_FIELD}' is reserved for search result keys, but the "
+                    f"index has an attribute named or aliased '{_REDIS_KEY_FIELD}'; "
+                    "rename it."
+                )
+        self._redis_key_attribute_checked = True
+
+    @staticmethod
+    def _check_redis_key_not_shadowed(res: Dict[str, Any]) -> None:
+        """Refuse a hybrid result whose HASH record has a `__key` field.
+
+        Earlier versions stored `__key` metadata as a HASH field, which replaces the
+        document's Redis key in hybrid search results: the loaded key is then the
+        metadata value.
+        """
+        try:
+            metadata = json.loads(res.get("_metadata_json") or "{}")
+        except (json.JSONDecodeError, TypeError):
+            return
+        if (
+            isinstance(metadata, dict)
+            and _REDIS_KEY_FIELD in metadata
+            and str(metadata[_REDIS_KEY_FIELD]) == res.get(_REDIS_KEY_FIELD)
+        ):
+            raise ValueError(
+                f"A document stored with '{_REDIS_KEY_FIELD}' metadata by an earlier "
+                f"version has a '{_REDIS_KEY_FIELD}' HASH field, which replaces its "
+                "key in hybrid search results. Delete the document and add it again."
+            )
+
     def _document_id_from_result(self, res: Dict[str, Any]) -> Optional[str]:
         """Return the document ID of a search result, which holds the Redis key."""
         # RedisVL returns the key under `id`, whatever `id_field` is set to;
@@ -1914,9 +1967,19 @@ class RedisVectorStore(VectorStore):
             method, combination_method, alpha
         )
 
+        self._check_no_redis_key_attribute()
         embedding = self._embeddings.embed_query(query)
         # Hybrid results only hold the loaded fields, so load the key for the ID
-        return_fields = [*self._default_return_fields(return_metadata), "__key"]
+        return_fields = [
+            *self._default_return_fields(return_metadata),
+            _REDIS_KEY_FIELD,
+        ]
+        check_metadata = (
+            self.config.storage_type == StorageType.HASH.value
+            and "_metadata_json" in self._index.schema.fields
+        )
+        if check_metadata and "_metadata_json" not in return_fields:
+            return_fields.append("_metadata_json")
         dtype = self.config.vector_datatype.lower()
         text_field = text_field or self.config.content_field
 
@@ -1954,6 +2017,8 @@ class RedisVectorStore(VectorStore):
 
         docs_with_scores = []
         for res in results:
+            if check_metadata:
+                self._check_redis_key_not_shadowed(res)
             score = float(res.get("hybrid_score", 0.0))
             doc_fields = {
                 key: value

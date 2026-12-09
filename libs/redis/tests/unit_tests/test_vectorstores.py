@@ -379,6 +379,17 @@ class TestRedisVectorStore:
 
         assert [doc.id for doc in docs] == ["doc-1"]
 
+    def test_add_texts_keeps_key_metadata_out_of_hash_fields(
+        self, vector_store: RedisVectorStore
+    ) -> None:
+        """A `__key` HASH field would replace the document's key in hybrid results."""
+        vector_store.add_texts(["Hello"], metadatas=[{"__key": "key:other", "a": "b"}])
+
+        index = MockSearchIndex.last_instance
+        assert index is not None
+        assert "__key" not in index.data[-1]
+        assert index.data[-1]["a"] == "b"
+
     def test_search_rejects_an_indexed_key_field(
         self, mock_embeddings: MockEmbeddings, mock_config: RedisConfig
     ) -> None:
