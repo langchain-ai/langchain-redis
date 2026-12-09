@@ -7,6 +7,7 @@ import pytest
 from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
 from redis import Redis
+from redisvl.schema import IndexSchema  # type: ignore[import]
 
 from langchain_redis import RedisVectorStore
 
@@ -315,11 +316,12 @@ def test_hybrid_search_ids_with_key_metadata(
     assert _contents_by_id(store, ["doc-a", "doc-b"]) == {"doc-b": "green apple"}
 
 
+@pytest.mark.parametrize("as_list", [False, True], ids=["string", "list"])
 @pytest.mark.parametrize("method", HYBRID_METHODS)
 def test_hybrid_search_rejects_a_key_hidden_by_a_hash_field(
-    redis_url: str, index_name: str, method: str
+    redis_url: str, index_name: str, method: str, as_list: bool
 ) -> None:
-    # Earlier versions stored `__key` metadata as a HASH field
+    # Earlier versions stored `__key` metadata as a HASH field, a list joined
     store = RedisVectorStore(
         ConstantEmbeddings(),
         redis_url=redis_url,
@@ -331,7 +333,9 @@ def test_hybrid_search_rejects_a_key_hidden_by_a_hash_field(
     store.add_documents(
         [
             Document(
-                page_content="red apple", id="doc-a", metadata={"__key": other_key}
+                page_content="red apple",
+                id="doc-a",
+                metadata={"__key": [other_key] if as_list else other_key},
             ),
             Document(page_content="green apple", id="doc-b"),
         ]
@@ -346,12 +350,16 @@ def test_hybrid_search_rejects_a_key_hidden_by_a_hash_field(
     }
 
 
+@pytest.mark.parametrize("protocol", [2, 3])
 @pytest.mark.parametrize("method", HYBRID_METHODS)
 def test_hybrid_search_rejects_an_attribute_aliased_as_key(
-    config: Dict[str, Any], method: str
+    config: Dict[str, Any], method: str, protocol: int
 ) -> None:
-    # The alias is only in the live index: a schema read back from Redis drops it
-    store = RedisVectorStore(ConstantEmbeddings(), **config)
+    # The alias is only in the live index: a schema read back from Redis drops it.
+    # FT.INFO lists its attributes as name/value pairs on RESP2, mappings on RESP3.
+    client = Redis.from_url(config["redis_url"], protocol=protocol)
+    settings = {key: value for key, value in config.items() if key != "redis_url"}
+    store = RedisVectorStore(ConstantEmbeddings(), redis_client=client, **settings)
     store.add_documents([Document(page_content="red apple", id="doc-a")])
     identifier = "$.stored_key" if config["storage_type"] == "json" else "stored_key"
     store._index.client.execute_command(
@@ -360,3 +368,51 @@ def test_hybrid_search_rejects_an_attribute_aliased_as_key(
 
     with pytest.raises(ValueError, match="named or aliased '__key'"):
         store.hybrid_search("apple", k=1, method=method)
+
+
+@pytest.mark.parametrize("method", HYBRID_METHODS)
+def test_hybrid_search_ids_on_hash_without_metadata_json(
+    redis_url: str, index_name: str, method: str
+) -> None:
+    # Without _metadata_json, a `__key` HASH field can't be told from the key
+    schema = IndexSchema.from_dict(
+        {
+            "index": {
+                "name": index_name,
+                "prefix": index_name,
+                "storage_type": "hash",
+            },
+            "fields": [
+                {"name": "text", "type": "text"},
+                {
+                    "name": "embedding",
+                    "type": "vector",
+                    "attrs": {"dims": DIMS, "algorithm": "flat"},
+                },
+                {
+                    "name": "_index_name",
+                    "type": "tag",
+                    "attrs": {"case_sensitive": True},
+                },
+            ],
+        }
+    )
+    store = RedisVectorStore(
+        ConstantEmbeddings(), index_schema=schema, redis_url=redis_url
+    )
+    store.add_documents(
+        [
+            Document(page_content="red apple", id="doc-a"),
+            Document(page_content="green apple", id="doc-b"),
+        ]
+    )
+    store._index.client.hset(
+        store._index.key("doc-a"), "__key", store._index.key("doc-b")
+    )
+
+    found = store.hybrid_search("apple", k=2, method=method)
+
+    assert sorted((doc.page_content, doc.id) for doc in found) == [
+        ("green apple", None),
+        ("red apple", None),
+    ]

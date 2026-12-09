@@ -41,6 +41,7 @@ from redisvl.query import (  # type: ignore[import]
     VectorQuery,
 )
 from redisvl.query.filter import FilterExpression, Tag  # type: ignore[import]
+from redisvl.redis.connection import normalize_index_fields  # type: ignore[import]
 from redisvl.redis.utils import (  # type: ignore[import]
     array_to_buffer,
     buffer_to_array,
@@ -1511,12 +1512,13 @@ class RedisVectorStore(VectorStore):
         if self._redis_key_attribute_checked:
             return
         try:
-            attributes = self._index.info().get("attributes", [])
+            # Lists of name/value pairs on RESP2, mappings on RESP3
+            attributes = normalize_index_fields(self._index.info())
         except Exception:
             return  # e.g. FT.INFO not allowed for this user: search as before
         for attribute in attributes:
-            names = dict(zip(attribute[::2], attribute[1::2]))
-            if _REDIS_KEY_FIELD in (names.get("identifier"), names.get("attribute")):
+            names = (attribute.get("identifier"), attribute.get("attribute"))
+            if _REDIS_KEY_FIELD in names:
                 raise ValueError(
                     f"'{_REDIS_KEY_FIELD}' is reserved for search result keys, but the "
                     f"index has an attribute named or aliased '{_REDIS_KEY_FIELD}'; "
@@ -1524,23 +1526,29 @@ class RedisVectorStore(VectorStore):
                 )
         self._redis_key_attribute_checked = True
 
-    @staticmethod
-    def _check_redis_key_not_shadowed(res: Dict[str, Any]) -> None:
+    def _check_redis_key_not_shadowed(self, res: Dict[str, Any]) -> None:
         """Refuse a hybrid result whose HASH record has a `__key` field.
 
         Earlier versions stored `__key` metadata as a HASH field, which replaces the
         document's Redis key in hybrid search results: the loaded key is then the
-        metadata value.
+        metadata value, encoded as the HASH writer encodes it.
         """
         try:
             metadata = json.loads(res.get("_metadata_json") or "{}")
         except (json.JSONDecodeError, TypeError):
             return
-        if (
-            isinstance(metadata, dict)
-            and _REDIS_KEY_FIELD in metadata
-            and str(metadata[_REDIS_KEY_FIELD]) == res.get(_REDIS_KEY_FIELD)
-        ):
+        if not isinstance(metadata, dict):
+            return
+        value = metadata.get(_REDIS_KEY_FIELD)
+        if value is None or isinstance(value, dict):
+            return  # not written to the HASH
+        if isinstance(value, list):
+            stored = self._tag_separator(_REDIS_KEY_FIELD).join(
+                self._encode_tag_item(item) for item in value
+            )
+        else:
+            stored = self._encode_tag_item(value)
+        if stored == res.get(_REDIS_KEY_FIELD):
             raise ValueError(
                 f"A document stored with '{_REDIS_KEY_FIELD}' metadata by an earlier "
                 f"version has a '{_REDIS_KEY_FIELD}' HASH field, which replaces its "
@@ -1946,7 +1954,8 @@ class RedisVectorStore(VectorStore):
             are better. Scores are combined hybrid scores — rank-based for
             `'RRF'`, weighted sums for linear combination — and are not
             comparable with the vector distances returned by
-            `similarity_search_with_score`.
+            `similarity_search_with_score`. See `hybrid_search` for when the
+            documents have no `id`.
 
         Example:
             ```python
@@ -1967,17 +1976,18 @@ class RedisVectorStore(VectorStore):
             method, combination_method, alpha
         )
 
-        self._check_no_redis_key_attribute()
         embedding = self._embeddings.embed_query(query)
-        # Hybrid results only hold the loaded fields, so load the key for the ID
-        return_fields = [
-            *self._default_return_fields(return_metadata),
-            _REDIS_KEY_FIELD,
-        ]
-        check_metadata = (
-            self.config.storage_type == StorageType.HASH.value
-            and "_metadata_json" in self._index.schema.fields
-        )
+        return_fields = self._default_return_fields(return_metadata)
+        # Hybrid results only hold the loaded fields, so load the key for the ID. On
+        # HASH, a `__key` field written by an earlier version would be loaded instead,
+        # and only _metadata_json tells them apart: without it, the IDs stay None.
+        is_hash = self.config.storage_type == StorageType.HASH.value
+        has_metadata_json = "_metadata_json" in self._index.schema.fields
+        load_key = not is_hash or has_metadata_json
+        check_metadata = is_hash and has_metadata_json
+        if load_key:
+            self._check_no_redis_key_attribute()
+            return_fields = [*return_fields, _REDIS_KEY_FIELD]
         if check_metadata and "_metadata_json" not in return_fields:
             return_fields.append("_metadata_json")
         dtype = self.config.vector_datatype.lower()
@@ -2015,6 +2025,9 @@ class RedisVectorStore(VectorStore):
 
         results = self._index.query(hybrid_query)
 
+        not_document_fields = {"hybrid_score", "text_score", "vector_similarity"}
+        if not load_key:
+            not_document_fields.add(_REDIS_KEY_FIELD)
         docs_with_scores = []
         for res in results:
             if check_metadata:
@@ -2023,7 +2036,7 @@ class RedisVectorStore(VectorStore):
             doc_fields = {
                 key: value
                 for key, value in res.items()
-                if key not in ("hybrid_score", "text_score", "vector_similarity")
+                if key not in not_document_fields
             }
             doc = self._build_document_from_result(doc_fields)
             if not return_metadata:
@@ -2050,7 +2063,11 @@ class RedisVectorStore(VectorStore):
                 `return_metadata`).
 
         Returns:
-            List of `Document` objects, best first.
+            List of `Document` objects, best first. With HASH storage and a schema
+            without the `_metadata_json` field, their `id` is `None`: a `__key`
+            field in the HASH, written as metadata by an earlier version, would be
+            returned in place of the document's key, and can't be told apart from
+            it without `_metadata_json`.
         """
         return [
             doc for doc, _ in self.hybrid_search_with_score(query, k, filter, **kwargs)

@@ -365,29 +365,68 @@ def test_full_text_search_builds_text_query(store: RedisVectorStore) -> None:
     assert docs[0].page_content == QUERY
 
 
+def _attribute(shape: str, identifier: str, alias: str) -> Any:
+    """An FT.INFO attribute as RESP2 (decoded or not) or RESP3 return it."""
+    pairs = {"identifier": identifier, "attribute": alias, "type": "TAG"}
+    if shape == "resp3":
+        return pairs
+    flat = [item for pair in pairs.items() for item in pair]
+    return [item.encode() for item in flat] if shape == "resp2_bytes" else flat
+
+
+ATTRIBUTE_SHAPES = ["resp2", "resp2_bytes", "resp3"]
+
+
+@pytest.mark.parametrize("shape", ATTRIBUTE_SHAPES)
 @pytest.mark.parametrize("method", ["ft_hybrid", "aggregate"])
 def test_hybrid_search_rejects_an_attribute_aliased_as_key(
-    store: RedisVectorStore, method: str
+    store: RedisVectorStore, method: str, shape: str
 ) -> None:
     """An alias such as `stored_key AS __key` would be loaded in place of the keys."""
     FakeSearchIndex.attributes = [
-        ["identifier", "stored_key", "attribute", "__key", "type", "TAG"]
+        _attribute(shape, "text", "text"),
+        _attribute(shape, "stored_key", "__key"),
     ]
     with pytest.raises(ValueError, match="named or aliased '__key'"):
         store.hybrid_search(QUERY, method=method)
 
 
+@pytest.mark.parametrize("shape", ATTRIBUTE_SHAPES)
+@pytest.mark.parametrize("method", ["ft_hybrid", "aggregate"])
+def test_hybrid_search_reads_the_attributes_in_every_shape(
+    store: RedisVectorStore, method: str, shape: str
+) -> None:
+    """Without a `__key` attribute, the search runs whatever shape FT.INFO has."""
+    FakeSearchIndex.attributes = [
+        _attribute(shape, "text", "text"),
+        _attribute(shape, "category", "category"),
+    ]
+    FakeSearchIndex.rows = [{**FakeSearchIndex.rows[0], "__key": f"{INDEX_NAME}:doc-1"}]
+    [doc] = store.hybrid_search(QUERY, method=method)
+    assert doc.id == "doc-1"
+
+
+@pytest.mark.parametrize(
+    "value,hash_field",
+    [
+        (f"{INDEX_NAME}:doc-b", f"{INDEX_NAME}:doc-b"),
+        # The HASH writer joins a list with the TAG separator
+        ([f"{INDEX_NAME}:doc-b"], f"{INDEX_NAME}:doc-b"),
+        (["a", True, 2], "a|true|2"),
+        (True, "true"),
+        (7, "7"),
+    ],
+)
 @pytest.mark.parametrize("method", ["ft_hybrid", "aggregate"])
 def test_hybrid_search_rejects_a_key_hidden_by_a_hash_field(
-    store: RedisVectorStore, method: str
+    store: RedisVectorStore, method: str, value: Any, hash_field: str
 ) -> None:
     """A `__key` HASH field written by an earlier version replaces the loaded key."""
-    other_key = f"{INDEX_NAME}:doc-b"
     row = {
         **FakeSearchIndex.rows[0],
-        "_metadata_json": json.dumps({"__key": other_key}),
+        "_metadata_json": json.dumps({"__key": value}),
     }
-    FakeSearchIndex.rows = [{**row, "__key": other_key}]
+    FakeSearchIndex.rows = [{**row, "__key": hash_field}]
     with pytest.raises(ValueError, match="Delete the document and add it again"):
         store.hybrid_search(QUERY, method=method)
 
@@ -406,3 +445,44 @@ def test_hybrid_search_loads_the_metadata_json_on_hash_without_metadata(
 
     assert "_metadata_json" in query.call_args.kwargs["return_fields"]
     assert doc.metadata == {}
+
+
+@pytest.mark.parametrize("method", ["ft_hybrid", "aggregate"])
+def test_hybrid_search_leaves_ids_unset_on_hash_without_metadata_json(
+    method: str,
+) -> None:
+    """Without _metadata_json, a `__key` HASH field can't be told from the key."""
+    schema = IndexSchema.from_dict(
+        {
+            "index": {"name": INDEX_NAME, "prefix": INDEX_NAME, "storage_type": "hash"},
+            "fields": [
+                {"name": "text", "type": "text"},
+                {
+                    "name": "embedding",
+                    "type": "vector",
+                    "attrs": {"dims": 3, "algorithm": "flat"},
+                },
+                {
+                    "name": "_index_name",
+                    "type": "tag",
+                    "attrs": {"case_sensitive": True},
+                },
+            ],
+        }
+    )
+    with patch("langchain_redis.vectorstores.SearchIndex", FakeSearchIndex):
+        store = RedisVectorStore(
+            MockEmbeddings(), index_schema=schema, redis_url=REDIS_URL
+        )
+    FakeSearchIndex.rows = [
+        {"text": QUERY, "_index_name": INDEX_NAME, "__key": f"{INDEX_NAME}:doc-b"}
+    ]
+    FakeSearchIndex.attributes = [["identifier", "stored_key", "attribute", "__key"]]
+    query_class = HybridQuery if method == "ft_hybrid" else AggregateHybridQuery
+    target = f"langchain_redis.vectorstores.{query_class.__name__}"
+    with patch(target, wraps=query_class) as query:
+        [doc] = store.hybrid_search(QUERY, method=method)
+
+    assert "__key" not in query.call_args.kwargs["return_fields"]
+    assert doc.id is None
+    assert doc.page_content == QUERY
