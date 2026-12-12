@@ -451,7 +451,11 @@ def test_hybrid_search_loads_the_metadata_json_on_hash_without_metadata(
 def test_hybrid_search_leaves_ids_unset_on_hash_without_metadata_json(
     method: str,
 ) -> None:
-    """Without _metadata_json, a `__key` HASH field can't be told from the key."""
+    """Without _metadata_json, a `__key` HASH field can't be told from the key.
+
+    Nor may the ID come from a loaded metadata field: an indexed `id` would be
+    read as the key, and it can name another document.
+    """
     schema = IndexSchema.from_dict(
         {
             "index": {"name": INDEX_NAME, "prefix": INDEX_NAME, "storage_type": "hash"},
@@ -467,6 +471,7 @@ def test_hybrid_search_leaves_ids_unset_on_hash_without_metadata_json(
                     "type": "tag",
                     "attrs": {"case_sensitive": True},
                 },
+                {"name": "id", "type": "tag"},
             ],
         }
     )
@@ -475,7 +480,12 @@ def test_hybrid_search_leaves_ids_unset_on_hash_without_metadata_json(
             MockEmbeddings(), index_schema=schema, redis_url=REDIS_URL
         )
     FakeSearchIndex.rows = [
-        {"text": QUERY, "_index_name": INDEX_NAME, "__key": f"{INDEX_NAME}:doc-b"}
+        {
+            "text": QUERY,
+            "_index_name": INDEX_NAME,
+            "id": f"{INDEX_NAME}:doc-c",
+            "__key": f"{INDEX_NAME}:doc-b",
+        }
     ]
     FakeSearchIndex.attributes = [["identifier", "stored_key", "attribute", "__key"]]
     query_class = HybridQuery if method == "ft_hybrid" else AggregateHybridQuery
@@ -484,5 +494,6 @@ def test_hybrid_search_leaves_ids_unset_on_hash_without_metadata_json(
         [doc] = store.hybrid_search(QUERY, method=method)
 
     assert "__key" not in query.call_args.kwargs["return_fields"]
+    assert "id" in query.call_args.kwargs["return_fields"]
     assert doc.id is None
     assert doc.page_content == QUERY

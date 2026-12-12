@@ -374,7 +374,8 @@ def test_hybrid_search_rejects_an_attribute_aliased_as_key(
 def test_hybrid_search_ids_on_hash_without_metadata_json(
     redis_url: str, index_name: str, method: str
 ) -> None:
-    # Without _metadata_json, a `__key` HASH field can't be told from the key
+    # Without _metadata_json, a `__key` HASH field can't be told from the key,
+    # and an indexed `id` metadata field must not stand in for it either
     schema = IndexSchema.from_dict(
         {
             "index": {
@@ -394,6 +395,7 @@ def test_hybrid_search_ids_on_hash_without_metadata_json(
                     "type": "tag",
                     "attrs": {"case_sensitive": True},
                 },
+                {"name": "id", "type": "tag"},
             ],
         }
     )
@@ -403,16 +405,22 @@ def test_hybrid_search_ids_on_hash_without_metadata_json(
     store.add_documents(
         [
             Document(page_content="red apple", id="doc-a"),
-            Document(page_content="green apple", id="doc-b"),
+            Document(
+                page_content="green apple",
+                id="doc-b",
+                metadata={"id": store._index.key("doc-c")},
+            ),
+            Document(page_content="yellow banana", id="doc-c"),
         ]
     )
     store._index.client.hset(
         store._index.key("doc-a"), "__key", store._index.key("doc-b")
     )
 
-    found = store.hybrid_search("apple", k=2, method=method)
+    found = store.hybrid_search("apple", k=3, method=method)
 
     assert sorted((doc.page_content, doc.id) for doc in found) == [
         ("green apple", None),
         ("red apple", None),
+        ("yellow banana", None),
     ]

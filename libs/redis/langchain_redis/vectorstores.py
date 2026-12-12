@@ -2025,9 +2025,6 @@ class RedisVectorStore(VectorStore):
 
         results = self._index.query(hybrid_query)
 
-        not_document_fields = {"hybrid_score", "text_score", "vector_similarity"}
-        if not load_key:
-            not_document_fields.add(_REDIS_KEY_FIELD)
         docs_with_scores = []
         for res in results:
             if check_metadata:
@@ -2036,9 +2033,13 @@ class RedisVectorStore(VectorStore):
             doc_fields = {
                 key: value
                 for key, value in res.items()
-                if key not in not_document_fields
+                if key not in ("hybrid_score", "text_score", "vector_similarity")
             }
             doc = self._build_document_from_result(doc_fields)
+            if not load_key:
+                # Without the key, the ID would come from a loaded metadata field
+                # (an indexed `id`), which may name another document.
+                doc.id = None
             if not return_metadata:
                 doc.metadata = {}
             docs_with_scores.append((doc, score))
