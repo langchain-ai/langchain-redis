@@ -104,6 +104,20 @@ def test_mismatched_embedding_is_rejected_and_nothing_is_written(
     index.load.assert_not_called()
 
 
+@pytest.mark.parametrize("count", [0, 1, 3])
+def test_wrong_embedding_count_is_rejected_before_loading(
+    index: MagicMock, storage_type: str, count: int
+) -> None:
+    embeddings = MagicMock(spec=Embeddings)
+    embeddings.embed_documents.return_value = [[0.1] * DIMS for _ in range(count)]
+    store = RedisVectorStore(embeddings, **_store_kwargs(storage_type))
+
+    with pytest.raises(ValueError, match=rf"returned {count} embeddings for 2 texts"):
+        store.add_texts(["a", "b"])
+
+    index.load.assert_not_called()
+
+
 def test_add_documents_and_from_texts_go_through_the_check(
     index: MagicMock, storage_type: str
 ) -> None:

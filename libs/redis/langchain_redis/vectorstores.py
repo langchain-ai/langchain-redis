@@ -779,6 +779,8 @@ class RedisVectorStore(VectorStore):
 
         Raises:
             ValueError: If `batch_size` is less than 1.
+            ValueError: If the embedding provider returns a different number
+                of vectors than the number of texts.
             ValueError: If `metadatas` is provided and its length does not
                 match the number of `texts`.
             ValueError: If `keys` is provided and its length does not
@@ -931,6 +933,11 @@ class RedisVectorStore(VectorStore):
             prepared_metadata.append((metadata_json, fields))
 
         document_embeddings = self._embeddings.embed_documents(texts_list)
+        if len(document_embeddings) != len(texts_list):
+            raise ValueError(
+                f"Embedding provider returned {len(document_embeddings)} embeddings "
+                f"for {len(texts_list)} texts."
+            )
         self._check_embedding_dimensions(document_embeddings)
 
         # Build records to load to SearchIndex
