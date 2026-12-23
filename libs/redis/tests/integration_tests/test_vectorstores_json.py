@@ -1746,3 +1746,53 @@ def test_metadata_preflight_json_preserved_tag_array(
     )
     info = store.index.client.ft(store.config.index_name).info()
     assert int(info["hash_indexing_failures"]) == 0
+
+
+@pytest.mark.parametrize("storage_type", ["hash", "json"])
+@pytest.mark.parametrize("with_metadata_json", [True, False])
+@pytest.mark.parametrize(
+    "conflict",
+    [
+        {"text": "from metadata"},
+        {"embedding": "text-embedding-3-small"},
+        {"embedding": [0.0] * 7 + [1.0]},
+        {"text": {"lang": "en"}, "embedding": {"model": "small"}},
+    ],
+)
+def test_metadata_does_not_overwrite_content_or_embedding(
+    metadata_store_factory: Callable[..., RedisVectorStore],
+    storage_type: str,
+    with_metadata_json: bool,
+    conflict: dict,
+) -> None:
+    """The document stays intact and searchable, and keeps its metadata."""
+    store = metadata_store_factory(
+        [{"name": "source", "type": "tag"}],
+        storage_type=storage_type,
+        with_metadata_json=with_metadata_json,
+    )
+    metadata = {**conflict, "source": "docs"}
+    # Without _metadata_json there is nowhere else to keep the conflicting keys.
+    expected = metadata if with_metadata_json else {"source": "docs"}
+
+    ids = store.add_texts(["original document"], metadatas=[metadata])
+
+    info = store.index.client.ft(store.config.index_name).info()
+    assert int(info["num_docs"]) == 1
+    assert int(info["hash_indexing_failures"]) == 0
+
+    ((doc, distance),) = store.similarity_search_with_score(
+        "original document", k=1, filter=Tag("source") == "docs"
+    )
+    assert distance == pytest.approx(0, abs=1e-5)
+    (stored,) = store.get_by_ids(ids)
+    assert stored.metadata == expected
+    found = [
+        doc,
+        stored,
+        *store.max_marginal_relevance_search("original document", k=1),
+        *store.full_text_search("original", k=1, stopwords=None),
+    ]
+    assert [doc.page_content for doc in found] == ["original document"] * 4
+    if with_metadata_json:
+        assert [doc.metadata for doc in found] == [metadata] * 4
