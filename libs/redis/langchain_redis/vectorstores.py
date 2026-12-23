@@ -645,11 +645,25 @@ class RedisVectorStore(VectorStore):
         """Encode boolean TAG values consistently, without changing string case."""
         return str(value).lower() if isinstance(value, bool) else str(value)
 
+    def _reserved_field_names(self) -> Set[str]:
+        """Record fields written by the store, which metadata must not overwrite.
+
+        The caller's value for these keys remains available through
+        `_metadata_json`, if the index has that field.
+        """
+        return {
+            self.config.content_field,
+            self.config.embedding_field,
+            _INDEX_NAME_FIELD,
+            "_metadata_json",
+        }
+
     def _json_metadata_paths(self) -> List[tuple[str, Any, Any]]:
         """Resolve schema paths rather than assuming each alias is a JSON key."""
         paths = []
+        reserved = self._reserved_field_names()
         for name, field in self._index.schema.fields.items():
-            if name in (_INDEX_NAME_FIELD, "_metadata_json"):
+            if name in reserved:
                 continue
             path = getattr(field, "path", None)
             try:
@@ -672,7 +686,7 @@ class RedisVectorStore(VectorStore):
         # A JSON round trip both copies nested data and restores the tuple-to-array
         # representation used by RedisJSON. Never mutate the caller's metadata.
         fields: Dict[str, Any] = json.loads(serialized)
-        for name in (_INDEX_NAME_FIELD, "_metadata_json"):
+        for name in self._reserved_field_names():
             fields.pop(name, None)
         for name in list(fields):
             if fields[name] is None:
@@ -829,6 +843,10 @@ class RedisVectorStore(VectorStore):
             - `batch_size` controls Redis pipeline writes performed by RedisVL.
                 Texts, embeddings, and records are still prepared in memory before
                 the load operation.
+            - A metadata key named like the configured `content_field` or
+                `embedding_field` doesn't replace the document's text or vector. It
+                is returned with the metadata, but can't be indexed separately. An
+                index without a `_metadata_json` field doesn't store it.
         """
 
         if batch_size is not None and batch_size < 1:
@@ -871,6 +889,7 @@ class RedisVectorStore(VectorStore):
         prepared_metadata: List[tuple[Optional[str], Dict[str, Any]]] = []
         is_json = self.config.storage_type == StorageType.JSON.value
         json_paths = self._json_metadata_paths() if is_json else []
+        reserved = self._reserved_field_names()
         for metadata in metadatas or [{}] * len(texts_list):
             try:
                 serialized = (
@@ -887,10 +906,7 @@ class RedisVectorStore(VectorStore):
 
             fields = {}
             for field_name, field_value in metadata.items():
-                if (
-                    field_name in (_INDEX_NAME_FIELD, "_metadata_json")
-                    or field_value is None
-                ):
+                if field_name in reserved or field_value is None:
                     continue
                 field = self._index.schema.fields.get(field_name)
                 if isinstance(field_value, bool):

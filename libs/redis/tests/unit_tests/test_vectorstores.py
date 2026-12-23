@@ -1,3 +1,4 @@
+import json
 from types import SimpleNamespace
 from typing import Any, Callable, Dict, Iterable, List, Optional, Union
 from unittest.mock import Mock, patch
@@ -5,7 +6,7 @@ from unittest.mock import Mock, patch
 import pytest
 from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
-from redisvl.redis.utils import hashify  # type: ignore[import]
+from redisvl.redis.utils import array_to_buffer, hashify  # type: ignore[import]
 from redisvl.schema.fields import VectorDistanceMetric  # type: ignore[import]
 
 from langchain_redis import RedisConfig, RedisVectorStore
@@ -283,6 +284,48 @@ class TestRedisVectorStore:
         assert "nested" not in record
         assert record["_metadata_json"] == '{"nested": {"a": 1}, "flag": true}'
         assert record["flag"] == "true"
+
+    @pytest.mark.parametrize("storage_type", ["hash", "json"])
+    @pytest.mark.parametrize("value", ["from metadata", ["a", "b"], {"nested": 1}])
+    def test_metadata_does_not_overwrite_content_or_embedding(
+        self, vector_store: RedisVectorStore, storage_type: str, value: Any
+    ) -> None:
+        index = MockSearchIndex.last_instance
+        assert index is not None
+        index.schema.fields["_metadata_json"] = MockField("_metadata_json", "text")
+        vector_store.config.storage_type = storage_type
+        metadata = {"text": value, "embedding": value, "source": "docs"}
+
+        vector_store.add_texts(["document"], metadatas=[metadata])
+
+        record = index.data[-1]
+        vector = [0.1, 0.2, 0.3]
+        assert record["text"] == "document"
+        assert record["embedding"] == (
+            array_to_buffer(vector, "FLOAT32") if storage_type == "hash" else vector
+        )
+        assert record["source"] == "docs"
+        assert json.loads(record["_metadata_json"]) == metadata
+
+    @pytest.mark.parametrize("storage_type", ["hash", "json"])
+    def test_metadata_is_checked_against_the_configured_field_names(
+        self, vector_store: RedisVectorStore, storage_type: str
+    ) -> None:
+        index = MockSearchIndex.last_instance
+        assert index is not None
+        vector_store.config.storage_type = storage_type
+        vector_store.config.content_field = "body"
+        vector_store.config.embedding_field = "vector"
+
+        vector_store.add_texts(
+            ["document"],
+            metadatas=[{"body": "other", "vector": "other", "text": "kept"}],
+        )
+
+        record = index.data[-1]
+        assert record["body"] == "document"
+        assert record["vector"] != "other"
+        assert record["text"] == "kept"
 
     def test_unsupported_indexed_metadata_fails_before_embedding(
         self, vector_store: RedisVectorStore
