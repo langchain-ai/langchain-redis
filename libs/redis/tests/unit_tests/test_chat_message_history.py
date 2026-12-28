@@ -1,8 +1,16 @@
+import json
 from typing import Any
 from unittest.mock import patch
 
 import pytest
 from langchain_core._api import LangChainDeprecationWarning
+from langchain_core.messages import (
+    AIMessage,
+    BaseMessage,
+    ChatMessage,
+    FunctionMessage,
+    HumanMessage,
+)
 
 from langchain_redis import RedisChatMessageHistory
 
@@ -140,8 +148,6 @@ class TestRedisChatMessageHistoryMinimal:
 
     def test_add_messages_uses_single_index_load_call(self) -> None:
         """add_messages should batch all messages into one index.load() call."""
-        from langchain_core.messages import AIMessage, HumanMessage
-
         with (
             patch("langchain_redis.chat_message_history.SearchIndex"),
             patch("redis.Redis.from_url"),
@@ -165,6 +171,30 @@ class TestRedisChatMessageHistoryMinimal:
             )
             assert kwargs["ttl"] == history.ttl
 
+    @pytest.mark.parametrize(
+        "message",
+        [
+            ChatMessage(role="moderator", content="Next question"),
+            FunctionMessage(name="lookup", content="Found"),
+            AIMessage(name="reviewer", content="Approved"),
+        ],
+    )
+    def test_message_role_and_name_round_trip(self, message: BaseMessage) -> None:
+        with (
+            patch("langchain_redis.chat_message_history.SearchIndex"),
+            patch("redis.Redis.from_url"),
+        ):
+            history = RedisChatMessageHistory(session_id="test_session")
+            messages = [HumanMessage(content="Start"), message]
+            history.add_messages(messages)
+            entries = history.index.load.call_args.kwargs["data"]
+            history.index.query.return_value = [
+                {"type": entry["type"], "$.data": json.dumps(entry["data"])}
+                for entry in entries
+            ]
+
+            assert history.messages == messages
+
     def test_add_messages_empty_list_does_not_call_index(self) -> None:
         """add_messages with an empty sequence should be a no-op."""
         with (
@@ -177,8 +207,6 @@ class TestRedisChatMessageHistoryMinimal:
 
     def test_add_messages_none_entry_raises(self) -> None:
         """add_messages should reject a None entry instead of silently failing."""
-        from langchain_core.messages import HumanMessage
-
         with (
             patch("langchain_redis.chat_message_history.SearchIndex"),
             patch("redis.Redis.from_url"),
