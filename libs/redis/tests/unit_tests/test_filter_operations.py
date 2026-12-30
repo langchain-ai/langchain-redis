@@ -736,19 +736,14 @@ def test_delete_by_filter_rejects_escapable_filter_expression(
             id="nested-match-all",
         ),
         pytest.param(
-            Tag(TEAM_FIELD) == "",
+            Tag(TEAM_FIELD) == None,  # noqa: E711
             _MATCH_ALL_ERROR,
-            id="empty-tag",
+            id="none-tag",
         ),
         pytest.param(
-            Tag(TEAM_FIELD) == [],
+            Tag(TEAM_FIELD) != [],
             _MATCH_ALL_ERROR,
-            id="empty-tag-list",
-        ),
-        pytest.param(
-            Tag(TEAM_FIELD) != "",
-            _MATCH_ALL_ERROR,
-            id="not-empty-tag",
+            id="exclude-no-tags",
         ),
         pytest.param(
             Num("priority") == None,  # noqa: E711
