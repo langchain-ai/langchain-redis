@@ -8,6 +8,7 @@ from langchain_core.chat_history import BaseChatMessageHistory
 from langchain_core.messages import (
     AIMessage,
     BaseMessage,
+    ChatMessage,
     ToolMessage,
     messages_from_dict,
 )
@@ -358,7 +359,11 @@ class RedisChatMessageHistory(BaseChatMessageHistory):
             "session_id": self.session_id,
             "timestamp": timestamp,
         }
-        if isinstance(message, ToolMessage):
+        if message.name is not None:
+            common_data_to_store["data"]["name"] = message.name
+        if isinstance(message, ChatMessage):
+            common_data_to_store["data"]["role"] = message.role
+        elif isinstance(message, ToolMessage):
             common_data_to_store["data"]["tool_call_id"] = message.tool_call_id
             common_data_to_store["data"]["status"] = message.status
         elif isinstance(message, AIMessage):
