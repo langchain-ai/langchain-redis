@@ -335,6 +335,74 @@ class TestRedisVectorStore:
         assert isinstance(results[0][0], Document)
         assert isinstance(results[0][1], float)
 
+    @pytest.mark.parametrize(
+        ("id_field", "result"),
+        [
+            pytest.param("id", {"id": "key:doc-1", "text": "Hello"}, id="search"),
+            # RedisVL returns the key under `id` also with another `id_field`
+            pytest.param(
+                "doc_id", {"id": "key:doc-1", "text": "Hello"}, id="custom-id-field"
+            ),
+            pytest.param("id", {"__key": "key:doc-1", "text": "Hello"}, id="hybrid"),
+        ],
+    )
+    def test_search_result_id_is_the_document_id_of_its_redis_key(
+        self,
+        mock_embeddings: MockEmbeddings,
+        mock_config: RedisConfig,
+        id_field: str,
+        result: Dict[str, Any],
+    ) -> None:
+        mock_config.id_field = id_field
+        with patch("langchain_redis.vectorstores.SearchIndex", MockSearchIndex):
+            store = RedisVectorStore(embeddings=mock_embeddings, config=mock_config)
+
+        assert store._document_id_from_result(result) == "doc-1"
+
+    @pytest.mark.parametrize("return_all", [False, True])
+    def test_search_result_ids_drop_the_key_prefix(
+        self, vector_store: RedisVectorStore, return_all: bool
+    ) -> None:
+        """A hit's id is its Redis key without the index prefix, also with return_all.
+
+        The other hits of `MockSearchIndex` (`key_0`) carry no prefix, so stripping it
+        would be a no-op there.
+        """
+        index = vector_store._index
+        hit = {"id": index.key("doc-1"), "text": "Hello", "vector_distance": 0.1}
+        record = {"text": "Hello", "embedding": [0.1, 0.2, 0.3]}
+        with (
+            patch.object(index, "query", return_value=[hit]),
+            patch.object(vector_store, "_fetch_records_by_keys", return_value=[record]),
+        ):
+            docs = vector_store.similarity_search("Hello", k=1, return_all=return_all)
+
+        assert [doc.id for doc in docs] == ["doc-1"]
+
+    def test_add_texts_keeps_key_metadata_out_of_hash_fields(
+        self, vector_store: RedisVectorStore
+    ) -> None:
+        """A `__key` HASH field would replace the document's key in hybrid results."""
+        vector_store.add_texts(["Hello"], metadatas=[{"__key": "key:other", "a": "b"}])
+
+        index = MockSearchIndex.last_instance
+        assert index is not None
+        assert "__key" not in index.data[-1]
+        assert index.data[-1]["a"] == "b"
+
+    def test_search_rejects_an_indexed_key_field(
+        self, mock_embeddings: MockEmbeddings, mock_config: RedisConfig
+    ) -> None:
+        # An indexed `__key` field would stand in for the Redis key of the results,
+        # so deleting a result by its id could remove another document
+        mock_config.index_schema["fields"]["__key"] = {"type": "tag"}  # type: ignore[index]
+        with patch("langchain_redis.vectorstores.SearchIndex", MockSearchIndex):
+            store = RedisVectorStore(embeddings=mock_embeddings, config=mock_config)
+        store.add_texts(["Hello, world!"])
+
+        with pytest.raises(ValueError, match="'__key' is reserved"):
+            store.similarity_search("Hello", k=1)
+
     def test_similarity_search_with_score_return_all_json_no_matches(
         self, vector_store: RedisVectorStore
     ) -> None:
