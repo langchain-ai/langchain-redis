@@ -12,7 +12,10 @@ pip install -U langchain-redis
 
 This will install the package along with its dependencies, including `redis`, `redisvl`, and `python-ulid`.
 
-To use `LangCacheSemanticCache`, install the optional `langcache` extra:
+`LangCacheSemanticCache` is deprecated because Redis LangCache has reached end of life.
+The integration and optional `langcache` extra remain available until LangCache support
+fully ends. No removal date or version is scheduled. For existing deployments, install
+the extra with:
 
 ```bash
 pip install -U "langchain-redis[langcache]"
@@ -386,7 +389,10 @@ safely combined with the index ownership filter.
 
 ### 2. Cache
 
-The `RedisCache`, `RedisSemanticCache`, and `LangCacheSemanticCache` classes provide caching mechanisms for LLM calls.
+The `RedisCache` and `RedisSemanticCache` classes provide caching mechanisms for LLM calls.
+`LangCacheSemanticCache` remains available for existing LangCache deployments, but is
+deprecated because the service has reached end of life. Constructing it emits a
+`LangChainDeprecationWarning`.
 
 #### Usage
 
@@ -406,7 +412,7 @@ semantic_cache = RedisSemanticCache(
     distance_threshold=0.1
 )
 
-# LangCache semantic cache - manages embeddings for you
+# Deprecated: retained for existing LangCache deployments until support fully ends
 langcache_cache = LangCacheSemanticCache(
     cache_id="your-cache-id",
     api_key="your-api-key",
@@ -440,10 +446,20 @@ RedisSemanticCache.migrate_index(
 
 This keeps the existing keys, but entries cached before the upgrade are no longer returned. Set `backfill=True` to also migrate those entries and keep the cache warm; this scans the whole cache and is safe to rerun if it gets interrupted.
 
-#### What is Redis LangCache?
-- LangCache is a fully managed, cloud-based service that provides a semantic cache for LLM applications.
-- It manages embeddings and vector search for you, allowing you to focus on your application logic.
-- See [our docs](https://redis.io/docs/latest/develop/ai/context-engine/langcache/) to learn more, or [try LangCache on Redis Cloud today](https://redis.io/docs/latest/operate/iris/langcache/#get-started-with-langcache-on-redis-cloud).
+#### LangCache deprecation
+
+Redis LangCache has reached end of life, so `LangCacheSemanticCache` is deprecated.
+Both `from langchain_redis import LangCacheSemanticCache` and
+`from langchain_redis.cache import LangCacheSemanticCache` remain available, along with
+the optional dependency and all synchronous and asynchronous cache operations, until
+LangCache support fully ends. No removal date or version is scheduled.
+
+There is no built-in migration from LangCache to another cache backend.
+`RedisSemanticCache` is available for applications that choose to manage semantic
+caching directly in Redis, but requires a Redis connection and a client-side
+`Embeddings` implementation. Switching backends requires application changes and
+does not transfer existing LangCache entries. Its `migrate_index()` method only
+upgrades older `RedisSemanticCache` indexes; it does not migrate LangCache data.
 
 ### 3. Chat History
 

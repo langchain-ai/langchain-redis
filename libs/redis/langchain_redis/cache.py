@@ -8,10 +8,12 @@ import json
 import logging
 import os
 import re
+import warnings
 from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional, Tuple, Union
 from urllib.parse import quote
 
 import numpy as np
+from langchain_core._api import LangChainDeprecationWarning
 from langchain_core.caches import RETURN_VAL_TYPE, BaseCache
 from langchain_core.embeddings import Embeddings
 from langchain_core.load.dump import dumps
@@ -974,6 +976,11 @@ class RedisSemanticCache(BaseCache):
 class LangCacheSemanticCache(BaseCache):
     """Managed LangCache-backed semantic cache.
 
+    Deprecated:
+        Redis LangCache has reached end of life. This integration remains available
+        until LangCache support fully ends. No removal date or version is scheduled.
+        There is no built-in migration from LangCache to another cache backend.
+
     This uses `redisvl.extensions.cache.llm.LangCacheSemanticCache` (a wrapper over the
     managed LangCache API). The optional dependency `langcache` must be installed at
     runtime when this class is used.
@@ -1042,6 +1049,14 @@ class LangCacheSemanticCache(BaseCache):
         distance_scale: Literal["normalized", "redis"] = "normalized",
         **kwargs: Any,
     ):
+        warnings.warn(
+            "LangCacheSemanticCache is deprecated because Redis LangCache has reached "
+            "end of life. This integration remains available until LangCache support "
+            "fully ends. No removal date or version is scheduled. There is no "
+            "built-in migration to another cache backend.",
+            LangChainDeprecationWarning,
+            stacklevel=2,
+        )
         if not cache_id:
             raise ValueError("cache_id is required for LangCacheSemanticCache")
         if not api_key:

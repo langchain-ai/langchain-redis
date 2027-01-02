@@ -84,7 +84,7 @@ Key design patterns:
 Three cache types:
 - `RedisCache` - Standard key-value caching with TTL
 - `RedisSemanticCache` - Uses embeddings for similarity-based cache hits
-- `LangCacheSemanticCache` - Uses the managed LangCache service; embeddings are computed server-side
+- `LangCacheSemanticCache` - Deprecated because LangCache has reached end of life; uses server-side embeddings. Keep its implementation, exports, and optional dependency until support fully ends. No removal date or version is scheduled.
 
 All three integrate with LangChain's caching interface and support async operations.
 
